@@ -14,3 +14,4 @@ __pycache__/
 backend.hcl
 /out/
 .DS_Store
+.build/

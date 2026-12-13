@@ -24,11 +24,14 @@ jobs:
           cache-dependency-path: worker/requirements-dev.txt
       - run: pip install -r worker/requirements-dev.txt
       - name: ruff
-        run: ruff check worker
+        run: ruff check worker frontend
         working-directory: .
-      - name: pytest (moto fakes S3/SQS/DynamoDB)
+      - name: pytest worker (moto fakes S3/SQS/DynamoDB)
         run: pytest -q
         working-directory: worker
+      - name: pytest web API (moto)
+        run: pytest -q -p no:cacheprovider
+        working-directory: frontend/lambda
 
   terraform:
     name: Terraform fmt, validate and Checkov

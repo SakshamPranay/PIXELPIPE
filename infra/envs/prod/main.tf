@@ -83,6 +83,27 @@ module "compute" {
   thumbnail_sizes    = var.thumbnail_sizes
 }
 
+module "frontend" {
+  count              = var.enable_frontend ? 1 : 0
+  source             = "../../modules/frontend"
+  project            = var.project
+  environment        = var.environment
+  region             = var.region
+  kms_key_arn        = module.storage.kms_key_arn
+  uploads_bucket_id  = module.storage.uploads_bucket_id
+  uploads_bucket_arn = module.storage.uploads_bucket_arn
+  thumbs_bucket_id   = module.storage.thumbs_bucket_id
+  thumbs_bucket_arn  = module.storage.thumbs_bucket_arn
+  queue_url          = module.queue.queue_url
+  queue_arn          = module.queue.queue_arn
+  dlq_url            = module.queue.dlq_url
+  dlq_arn            = module.queue.dlq_arn
+  cluster_name       = module.compute.cluster_name
+  service_name       = module.compute.service_name
+  force_destroy      = var.force_destroy
+  log_retention_days = var.log_retention_days
+}
+
 module "observability" {
   source       = "../../modules/observability"
   project      = var.project

@@ -34,9 +34,11 @@ jobs:
           cache: pip
           cache-dependency-path: worker/requirements-dev.txt
       - run: pip install -r worker/requirements-dev.txt
-      - run: ruff check worker
+      - run: ruff check worker frontend
       - run: pytest -q
         working-directory: worker
+      - run: pytest -q -p no:cacheprovider
+        working-directory: frontend/lambda
 
   build:
     needs: test
