@@ -1,0 +1,7 @@
+{
+  "name": "pixelpipe-ui-test",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node ui.test.mjs ../site" },
+  "devDependencies": { "jsdom": "^26.0.0" }
+}

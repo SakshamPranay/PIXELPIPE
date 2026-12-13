@@ -11,7 +11,8 @@
 ## 10-minute run of show
 | Min | What you do | Rubric row | What to say |
 |---|---|---|---|
-| 0-1 | Show `docs/architecture.png`, walk arrows 1 to 6 | 1 | Name the Well-Architected pillar each choice serves (`docs/well-architected.md`). Uploads never wait for processing. |
+| 0-1 | Open the web UI (`make web-url`), unlock it, upload one photo and show it appear in the gallery | 2 | Browser uploads straight to S3 with a presigned POST; the page shows the live queue and workers. |
+| 1-2 | Show `docs/architecture.png`, walk arrows 1 to 6 | 1 | Name the Well-Architected pillar each choice serves (`docs/well-architected.md`). Uploads never wait for processing. |
 | 1-2 | Terraform module tree, `dev` vs `prod` tfvars | 3 | One set of modules, two environments. Destroyed and rebuilt 70 resources in 2m29s and 1m44s, zero console clicks. |
 | 2-5 | `make load ENV=dev COUNT=1000`; dashboard | 2, 6 | Queue climbs, workers go 0 to 10, queue drains, workers return to 0. Open a thumbnail and the DynamoDB item. Expect 1-3 min reaction: SQS metrics are 1-minute. |
 | 5-6 | `make chaos ENV=dev` while draining | 6 | Two workers killed; ECS replaces them; image count still matches (we proved 1812 items, 5430 thumbnails). |
@@ -39,6 +40,14 @@ Close with: "Everything you saw is reproducible from one repo, and destroyed wit
 | How are secrets handled? | SSM Parameter Store SecureString injected through the task definition `secrets`; the CI role uses GitHub OIDC, so there are no access keys. |
 | What if DynamoDB throttles? | On-demand absorbs most bursts, the SDK retries with backoff, and the message stays on the queue until the write succeeds. |
 
+## Front-end questions
+| Question | Answer |
+|---|---|
+| How does the browser upload without AWS credentials? | The API Lambda signs a presigned POST for one exact key. The policy restricts content type and size (1 B to 10 MB) and expires in 5 minutes. S3 itself rejects anything else (we test a tampered content type: 403). |
+| How is the public API protected? | Access code (SSM SecureString, constant-time compare) on every API call, API Gateway throttling (10 req/s, burst 20), burst capped at 100 copies, strict CSP and HSTS, a whitelist of three static files. Nothing is anonymous-write. |
+| Why not CloudFront + S3? | A new AWS account must be verified by Support before CloudFront resources can be created. We served the page from the Lambda instead (ADR 0006); the production variant is a drop-in swap. |
+| Why does the Lambda not proxy the image bytes? | API Gateway/Lambda payloads are limited to 6-10 MB and cost per request; direct-to-S3 uploads scale with S3 and keep the Lambda tiny. |
+
 ## Problems you actually hit (shows real understanding; say them honestly)
 1. **GitHub OIDC subject changed** to include owner and repo IDs: the trust policy used the old format and the role could not be assumed. Fixed by reading the real token claims.
 2. **Read-only container could not write its heartbeat** into a root-owned `/tmp` mount, so ECS killed tasks every 2 minutes ("failed container health checks"). Fixed with a `/scratch` volume owned by the non-root user.
@@ -46,6 +55,8 @@ Close with: "Everything you saw is reproducible from one repo, and destroyed wit
 4. **Scale-to-zero hides bad deploys** (a stable service with no tasks proves nothing): added the post-deploy smoke test and rollback step.
 5. **Least privilege cost a test**: the smoke test needed `HeadObject`; instead of widening the role it now takes the ETag from the PUT response.
 6. **Deploy script cloned the service's revision, not the latest**: Terraform changes were lost; now it clones the latest revision (and a hand-registered broken revision must be deregistered).
+7. **CloudFront blocked on a new account** (account verification): redesigned so the Lambda serves the page; found while applying, not on paper.
+8. **Burst copy denied**: Terraform's default tags are stamped on the seed object, so `CopyObject` needed tagging permissions; fixed with `TaggingDirective=REPLACE` instead of widening the role.
 
 ## Individual contribution
 `CONTRIBUTIONS.md` and the Git history (PRs #1 to #9, conventional commits) show who did what. If you worked alone,

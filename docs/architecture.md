@@ -5,7 +5,9 @@ workers in two AZs drain the queue at whatever rate the backlog needs.
 
 ```mermaid
 flowchart LR
-  user([User]) -- "1 upload" --> up[(S3 uploads<br/>SSE-KMS)]
+  user([Browser]) -- "page + API (HTTPS)" --> api[API Gateway + Lambda<br/>serves UI, signs uploads]
+  api -. "presigned POST" .-> up
+  user -- "1 upload (direct to S3)" --> up[(S3 uploads<br/>SSE-KMS)]
   up -- "2 ObjectCreated" --> q[[SQS jobs queue<br/>long polling, SSE-KMS]]
   q -. "maxReceiveCount=3" .-> dlq[[SQS DLQ]]
   subgraph vpc["VPC 10.20.0.0/16 (2 AZs)"]

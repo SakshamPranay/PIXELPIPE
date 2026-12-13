@@ -9,7 +9,7 @@ STATE_BUCKET  = pixelpipe-tfstate-$(ACCOUNT)
 REGISTRY      = $(ACCOUNT).dkr.ecr.$(REGION).amazonaws.com
 TF_BACKEND    = -backend-config="bucket=$(STATE_BUCKET)" -backend-config="region=$(REGION)"
 
-.PHONY: help bootstrap shared up down smoke load poison chaos test lint push
+.PHONY: help bootstrap shared up down smoke load poison chaos test lint push web-url web-test
 
 help:
 	@echo "bootstrap  one-time: create the Terraform state bucket"
@@ -17,6 +17,8 @@ help:
 	@echo "up         apply an environment                          (ENV=dev|prod ALERT_EMAIL=...)"
 	@echo "push       build+push an image                           (TAG=<unique tag>)"
 	@echo "smoke      1 image end to end                            (ENV=dev)"
+	@echo "web-url    print the web UI address and access code     (ENV=dev)"
+	@echo "web-test   end-to-end test of the web UI over HTTPS     (ENV=dev)"
 	@echo "load       burst + scaling-report.png                    (ENV=dev COUNT=1000)"
 	@echo "poison     corrupt image -> DLQ -> alarm email"
 	@echo "chaos      stop 2 workers mid-load"
@@ -45,6 +47,12 @@ push:
 
 smoke:
 	python scripts/smoke.py --env $(ENV) --region $(REGION)
+
+web-url:
+	@cd infra/envs/$(ENV) && echo "URL : $$(terraform output -raw frontend_url)" && echo "CODE: $$(terraform output -raw frontend_demo_code)"
+
+web-test:
+	@cd infra/envs/$(ENV) && python ../../../scripts/web_e2e.py --url "$$(terraform output -raw frontend_url)" --code "$$(terraform output -raw frontend_demo_code)"
 
 load:
 	python scripts/loadtest.py --env $(ENV) --region $(REGION) --count $(COUNT)

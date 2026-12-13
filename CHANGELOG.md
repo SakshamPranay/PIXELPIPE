@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0] - 2026-12-13
+### Added
+- Web front end (`frontend/`): upload with drag and drop, live queue and worker status, gallery with viewer, scaling-demo burst button. Served by API Gateway + Lambda; access code required; off unless `enable_frontend`.
+- `scripts/web_e2e.py` (14 end-to-end checks), 10 API unit tests, 16 headless UI checks; `make web-url`, `make web-test`.
+- ADR 0006 (why the page is served by Lambda instead of CloudFront).
+
 ## [1.0.0] - 2026-12-13
 ### Added
 - Architecture diagram (`docs/architecture.png`), real-price cost estimate, demo script and viva prep.

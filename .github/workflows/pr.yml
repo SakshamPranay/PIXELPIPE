@@ -33,6 +33,19 @@ jobs:
         run: pytest -q -p no:cacheprovider
         working-directory: frontend/lambda
 
+  web-ui:
+    name: Web UI test (headless DOM)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-audit --no-fund
+        working-directory: frontend/test
+      - run: npm test
+        working-directory: frontend/test
+
   terraform:
     name: Terraform fmt, validate and Checkov
     runs-on: ubuntu-latest

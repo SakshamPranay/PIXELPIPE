@@ -1,6 +1,7 @@
 """PixelPipe web API (API Gateway HTTP API -> Lambda).
 
-Routes (all need the demo code in the `x-demo-code` header):
+GET / (plus /app.js and /styles.css) serves the web page itself: one HTTPS origin.
+API routes (all need the demo code in the `x-demo-code` header):
   POST /api/upload-url   presigned POST for the uploads bucket (image types, max 10 MB, 5 min)
   GET  /api/images       newest processed images with short-lived presigned thumbnail URLs
   GET  /api/status       queue depth, in-flight, DLQ depth and ECS worker counts (live scaling)
@@ -47,6 +48,32 @@ def _code() -> str:
         param = ssm.get_parameter(Name=CODE_PARAM, WithDecryption=True)
         _code_cache["v"] = param["Parameter"]["Value"]
     return _code_cache["v"]
+
+
+# In Lambda the pages are packaged under site/ next to this file; tests point SITE_DIR elsewhere.
+_HERE = os.path.dirname(os.path.abspath(__file__))
+SITE_DIR = os.environ.get("SITE_DIR") or os.path.join(_HERE, "site")
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
+          "/index.html": ("index.html", "text/html; charset=utf-8"),
+          "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/styles.css": ("styles.css", "text/css; charset=utf-8")}
+SECURITY_HEADERS = {
+    "content-security-policy": ("default-src 'self'; img-src 'self' data: https://*.amazonaws.com; "
+                                "connect-src 'self' https://*.amazonaws.com; base-uri 'none'; "
+                                "form-action 'self'; frame-ancestors 'none'"),
+    "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    "strict-transport-security": "max-age=63072000; includeSubDomains",
+    "cache-control": "no-cache",
+}
+
+
+def static_page(path: str) -> dict:
+    entry = STATIC.get(path)  # whitelist: no user-controlled file paths
+    if entry is None:
+        return _resp(404, {"error": "not found"})
+    with open(os.path.join(SITE_DIR, entry[0]), encoding="utf-8") as handle:
+        return {"statusCode": 200, "headers": {"content-type": entry[1], **SECURITY_HEADERS},
+                "body": handle.read()}
 
 
 def _resp(status: int, body: dict) -> dict:
@@ -153,8 +180,9 @@ def burst(event: dict) -> dict:
     batch = datetime.now(UTC).strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
 
     def copy(i: int) -> None:
+        # TaggingDirective=REPLACE: skip copying the seed's tags (needs extra permissions)
         s3.copy_object(Bucket=UPLOADS, Key=f"burst/{batch}/img-{i:03d}.jpg",
-                       CopySource={"Bucket": UPLOADS, "Key": SEED_KEY})
+                       CopySource={"Bucket": UPLOADS, "Key": SEED_KEY}, TaggingDirective="REPLACE")
 
     with ThreadPoolExecutor(max_workers=10) as pool:
         list(pool.map(copy, range(count)))
@@ -167,7 +195,12 @@ ROUTES = {("POST", "/api/upload-url"): upload_url, ("GET", "/api/images"): image
 
 def handler(event: dict, _context=None) -> dict:
     http = event.get("requestContext", {}).get("http", {})
-    route = ROUTES.get((http.get("method", ""), event.get("rawPath", "")))
+    method, path = http.get("method", ""), event.get("rawPath", "")
+    if not path.startswith("/api/"):
+        if method in ("GET", "HEAD"):
+            return static_page(path)
+        return _resp(404, {"error": "not found"})
+    route = ROUTES.get((method, path))
     if route is None:
         return _resp(404, {"error": "not found"})
     provided = (event.get("headers") or {}).get("x-demo-code", "")

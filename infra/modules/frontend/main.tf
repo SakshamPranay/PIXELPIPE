@@ -1,5 +1,6 @@
-# Web front end: private S3 site behind CloudFront (OAC), same-origin /api/* to API Gateway -> Lambda.
+# Web front end: one HTTPS origin (API Gateway HTTP API -> Lambda) that serves the page and the /api/*.
 # Browsers upload straight to S3 with short-lived presigned POSTs. Every API call needs the demo code.
+# (CloudFront + a private S3 site is the production-style variant; new AWS accounts must be verified first.)
 variable "project" { type = string }
 variable "environment" { type = string }
 variable "region" { type = string }
@@ -44,10 +45,6 @@ locals {
   seed_file   = "${path.module}/../../../frontend/seed/sample.jpg"
   lambda_src  = "${path.module}/../../../frontend/lambda/handler.py"
   service_arn = "arn:aws:ecs:${var.region}:${local.account_id}:service/${var.cluster_name}/${var.service_name}"
-  mime = {
-    html = "text/html; charset=utf-8", css = "text/css; charset=utf-8",
-    js   = "application/javascript; charset=utf-8", svg = "image/svg+xml", png = "image/png", ico = "image/x-icon"
-  }
 }
 
 # ------------------------------------------------------------------ demo access code (SSM SecureString)
@@ -64,51 +61,6 @@ resource "aws_ssm_parameter" "code" {
   value  = random_password.code.result
 }
 
-# ------------------------------------------------------------------ static site (private bucket)
-resource "aws_s3_bucket" "site" {
-  #checkov:skip=CKV_AWS_18:access logging not needed for a static demo site
-  #checkov:skip=CKV_AWS_144:no cross-region replication for static assets
-  #checkov:skip=CKV_AWS_145:public static assets; SSE-S3 is sufficient (OAC cannot use a customer key here)
-  #checkov:skip=CKV2_AWS_62:event notifications not needed
-  #checkov:skip=CKV_AWS_21:versioning not needed, files are rebuilt from the repo
-  bucket        = "${var.project}-site-${var.environment}-${local.account_id}"
-  force_destroy = var.force_destroy
-}
-
-resource "aws_s3_bucket_public_access_block" "site" {
-  bucket                  = aws_s3_bucket.site.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
-}
-
-resource "aws_s3_bucket_server_side_encryption_configuration" "site" {
-  bucket = aws_s3_bucket.site.id
-  rule {
-    apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
-  }
-}
-
-resource "aws_s3_bucket_lifecycle_configuration" "site" {
-  bucket = aws_s3_bucket.site.id
-  rule {
-    id     = "abort-multipart"
-    status = "Enabled"
-    filter {}
-    abort_incomplete_multipart_upload { days_after_initiation = 7 }
-  }
-}
-
-resource "aws_s3_object" "site" {
-  for_each     = fileset(local.site_dir, "*")
-  bucket       = aws_s3_bucket.site.id
-  key          = each.value
-  source       = "${local.site_dir}/${each.value}"
-  etag         = filemd5("${local.site_dir}/${each.value}")
-  content_type = lookup(local.mime, reverse(split(".", each.value))[0], "application/octet-stream")
-}
-
 # Sample photo used by the "scaling demo" burst button.
 resource "aws_s3_object" "seed" {
   bucket       = var.uploads_bucket_id
@@ -121,8 +73,20 @@ resource "aws_s3_object" "seed" {
 # ------------------------------------------------------------------ Lambda API
 data "archive_file" "api" {
   type        = "zip"
-  source_file = local.lambda_src
   output_path = "${path.module}/.build/api.zip"
+
+  source {
+    content  = file(local.lambda_src)
+    filename = "handler.py"
+  }
+
+  dynamic "source" {
+    for_each = fileset(local.site_dir, "*")
+    content {
+      content  = file("${local.site_dir}/${source.value}")
+      filename = "site/${source.value}"
+    }
+  }
 }
 
 resource "aws_cloudwatch_log_group" "api" {
@@ -257,9 +221,9 @@ resource "aws_apigatewayv2_integration" "api" {
 }
 
 resource "aws_apigatewayv2_route" "api" {
-  #checkov:skip=CKV_AWS_309:every request is authorised in the Lambda by the demo access code (constant-time compare)
+  #checkov:skip=CKV_AWS_309:every /api request is authorised in the Lambda by the demo access code (constant-time compare); the page itself is public
   api_id             = aws_apigatewayv2_api.api.id
-  route_key          = "ANY /api/{proxy+}"
+  route_key          = "$default"
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
   authorization_type = "NONE"
 }
@@ -291,138 +255,18 @@ resource "aws_lambda_permission" "apigw" {
   source_arn    = "${aws_apigatewayv2_api.api.execution_arn}/*/*"
 }
 
-# ------------------------------------------------------------------ CloudFront
-data "aws_cloudfront_cache_policy" "disabled" {
-  name = "Managed-CachingDisabled"
-}
-
-data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
-  name = "Managed-AllViewerExceptHostHeader"
-}
-
-data "aws_cloudfront_response_headers_policy" "security" {
-  name = "Managed-SecurityHeadersPolicy"
-}
-
-resource "aws_cloudfront_origin_access_control" "site" {
-  name                              = "${local.name}-site"
-  origin_access_control_origin_type = "s3"
-  signing_behavior                  = "always"
-  signing_protocol                  = "sigv4"
-}
-
-resource "aws_cloudfront_distribution" "this" {
-  #checkov:skip=CKV_AWS_68:WAF costs about 5 USD/month; API throttling and the access code protect the demo
-  #checkov:skip=CKV_AWS_86:access logging not needed for a demo
-  #checkov:skip=CKV_AWS_174:default CloudFront certificate; a custom domain would enforce TLS 1.2
-  #checkov:skip=CKV_AWS_310:single origin per path, failover not needed
-  #checkov:skip=CKV_AWS_374:evaluators connect from anywhere; geo blocking would break the demo
-  #checkov:skip=CKV2_AWS_42:no custom domain, so the default CloudFront certificate is used
-  #checkov:skip=CKV2_AWS_32:response headers policy is attached
-  #checkov:skip=CKV2_AWS_47:WAF not used (see CKV_AWS_68)
-  enabled             = true
-  comment             = "${local.name} PixelPipe web"
-  default_root_object = "index.html"
-  price_class         = "PriceClass_100"
-  http_version        = "http2and3"
-
-  origin {
-    origin_id                = "site"
-    domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
-    origin_access_control_id = aws_cloudfront_origin_access_control.site.id
-  }
-
-  origin {
-    origin_id   = "api"
-    domain_name = replace(aws_apigatewayv2_api.api.api_endpoint, "https://", "")
-    custom_origin_config {
-      http_port              = 80
-      https_port             = 443
-      origin_protocol_policy = "https-only"
-      origin_ssl_protocols   = ["TLSv1.2"]
-    }
-  }
-
-  default_cache_behavior {
-    target_origin_id           = "site"
-    viewer_protocol_policy     = "redirect-to-https"
-    allowed_methods            = ["GET", "HEAD"]
-    cached_methods             = ["GET", "HEAD"]
-    compress                   = true
-    cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id # tiny site; no stale files after a deploy
-    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
-  }
-
-  ordered_cache_behavior {
-    path_pattern             = "/api/*"
-    target_origin_id         = "api"
-    viewer_protocol_policy   = "https-only"
-    allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
-    cached_methods           = ["GET", "HEAD"]
-    compress                 = true
-    cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
-    origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
-  }
-
-  restrictions {
-    geo_restriction { restriction_type = "none" }
-  }
-
-  viewer_certificate {
-    cloudfront_default_certificate = true
-  }
-}
-
-data "aws_iam_policy_document" "site" {
-  statement {
-    sid       = "AllowCloudFrontRead"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.site.arn}/*"]
-    principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.this.arn]
-    }
-  }
-  statement {
-    sid       = "DenyInsecureTransport"
-    effect    = "Deny"
-    actions   = ["s3:*"]
-    resources = [aws_s3_bucket.site.arn, "${aws_s3_bucket.site.arn}/*"]
-    principals {
-      type        = "*"
-      identifiers = ["*"]
-    }
-    condition {
-      test     = "Bool"
-      variable = "aws:SecureTransport"
-      values   = ["false"]
-    }
-  }
-}
-
-resource "aws_s3_bucket_policy" "site" {
-  bucket     = aws_s3_bucket.site.id
-  policy     = data.aws_iam_policy_document.site.json
-  depends_on = [aws_s3_bucket_public_access_block.site]
-}
-
-# Browsers POST uploads directly to the uploads bucket from the CloudFront origin only.
+# Browsers POST uploads directly to the uploads bucket, from this API origin only.
 resource "aws_s3_bucket_cors_configuration" "uploads" {
   bucket = var.uploads_bucket_id
   cors_rule {
     allowed_methods = ["POST"]
-    allowed_origins = ["https://${aws_cloudfront_distribution.this.domain_name}"]
+    allowed_origins = [aws_apigatewayv2_api.api.api_endpoint]
     allowed_headers = ["*"]
     max_age_seconds = 3000
   }
 }
 
-output "url" { value = "https://${aws_cloudfront_distribution.this.domain_name}" }
+output "url" { value = aws_apigatewayv2_api.api.api_endpoint }
 output "demo_code" {
   value     = random_password.code.result
   sensitive = true
