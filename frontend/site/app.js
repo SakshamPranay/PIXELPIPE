@@ -7,6 +7,7 @@ let code = sessionStorage.getItem("pp_code") || "";
 const pending = new Map();      // folder -> {st, bar, started}
 let galleryTimer = null;
 let lastKey = "";
+let lastRender = 0;            // image links are signed for 15 minutes, so re-render before they expire
 
 /* ---------- helpers ---------- */
 function h(tag, props = {}, ...kids) {
@@ -89,7 +90,9 @@ async function loadGallery() {
     const key = images.map((i) => i.id + (i.original ? "+" : "-")).join("|");
     $("gCount").textContent = images.length ? `${images.length} newest, click one to compare` : "";
     $("empty").hidden = images.length > 0;
-    if (key !== lastKey) { lastKey = key; $("gallery").replaceChildren(...images.map(card)); }
+    if (key !== lastKey || Date.now() - lastRender > 10 * 60 * 1000) {
+      lastKey = key; lastRender = Date.now(); $("gallery").replaceChildren(...images.map(card));
+    }
     for (const img of images) {
       const p = pending.get(img.folder);
       if (p) { finish(p, img); pending.delete(img.folder); }
@@ -98,9 +101,14 @@ async function loadGallery() {
 }
 
 /* ---------- before / after comparison ---------- */
-function pane(title, src, alt, rows) {
-  return h("section", { class: "pane" }, h("h4", { text: title }),
-    h("img", { src, alt }),
+function pane(title, src, alt, rows, loadingNote) {
+  const img = h("img", { src, alt });
+  const note = loadingNote ? h("p", { class: "hint", text: loadingNote }) : null;
+  if (note) {
+    img.addEventListener("load", () => note.remove());
+    img.addEventListener("error", () => { note.textContent = "Could not load the original: the link may have expired, reload the page."; });
+  }
+  return h("section", { class: "pane" }, h("h4", { text: title }), img, note,
     h("dl", {}, ...rows.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
 }
 
@@ -125,7 +133,8 @@ function openCompare(img) {
   const megapixels = ((o.width * o.height) / 1e6).toFixed(1);
   root.append(h("div", { class: "ba" },
     pane("BEFORE: the original upload", o.url, "original", [
-      ["Resolution", `${fmtRes(o.width, o.height)} (${megapixels} MP)`], ["File size", fmtBytes(o.bytes)], ["Format", o.format || "?"]]),
+      ["Resolution", `${fmtRes(o.width, o.height)} (${megapixels} MP)`], ["File size", fmtBytes(o.bytes)], ["Format", o.format || "?"]],
+      `Loading the full-size original (${fmtBytes(o.bytes)})\u2026`),
     pane(`AFTER: the ${big.size} px version`, big.url, `${big.size} px version`, [
       ["Resolution", fmtRes(big.width, big.height)], ["File size", `${fmtBytes(big.bytes)} (${smaller(o.bytes, big.bytes)} smaller)`], ["Format", "WebP"]])));
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.2.0] - 2026-12-13
+### Added
+- Web UI shows original vs thumbnails: resolution, megapixels, file size, savings, true-pixel-size outputs, size bars, removed EXIF (GPS, camera, capture time) and timing; "Process sample photo" button.
+- Worker records original details and per-output dimensions/bytes in `meta.json` and DynamoDB; `/api/sample`; `scripts/make_seed_photo.py`.
+- `web_e2e.py` proves it from downloaded bytes (23 checks); 25 headless UI checks.
+
 ## [1.1.0] - 2026-12-13
 ### Added
 - Web front end (`frontend/`): upload with drag and drop, live queue and worker status, gallery with viewer, scaling-demo burst button. Served by API Gateway + Lambda; access code required; off unless `enable_frontend`.
