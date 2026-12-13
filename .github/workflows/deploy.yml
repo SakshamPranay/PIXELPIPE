@@ -6,6 +6,7 @@ name: Build and deploy
 # Authentication is GitHub OIDC -> IAM role. There are no AWS access keys in this repo.
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths: ["worker/**", "scripts/**", ".github/workflows/deploy.yml"]
