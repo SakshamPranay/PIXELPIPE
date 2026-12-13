@@ -1,5 +1,10 @@
 # Changelog
 
+## [1.3.0] - 2026-12-13
+### Added
+- Redesigned web UI: hero with lifetime totals (`/api/summary`), live pipeline diagram with animated flow, live chart of queue depth and workers, guided demo, draggable before/after slider, journey timeline, privacy chips, "How it works" with the architecture diagram, dark/light theme.
+- 38 headless UI checks; live end-to-end test now covers the lifetime totals.
+
 ## [1.2.0] - 2026-12-13
 ### Added
 - Web UI shows original vs thumbnails: resolution, megapixels, file size, savings, true-pixel-size outputs, size bars, removed EXIF (GPS, camera, capture time) and timing; "Process sample photo" button.

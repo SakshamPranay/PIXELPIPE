@@ -162,3 +162,25 @@ def test_sample_copies_the_gps_photo_into_the_upload_prefix(aws):
     copied = aws.get_object(Bucket="pp-up", Key=body["key"])
     assert copied["Body"].read() == b"jpegbytes" and copied["ContentType"] == "image/jpeg"
     assert call("POST", "/api/sample", {}, code="wrong")[0] == 401
+
+
+def test_summary_totals_from_dynamodb(aws):
+    ddb = boto3.resource("dynamodb", region_name=REGION)
+    table = ddb.create_table(
+        TableName="pp-table", BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "image_id", "KeyType": "HASH"}],
+        AttributeDefinitions=[{"AttributeName": "image_id", "AttributeType": "S"}])
+    handler.TABLE_NAME, handler.ddb = "pp-table", ddb
+    table.put_item(Item={"image_id": "a", "bytes": 2_000_000, "gps_found": True,
+                         "duration_ms": 500,
+                         "variants": [{"size": 150, "bytes": 3000},
+                                      {"size": 400, "bytes": 12000}]})
+    table.put_item(Item={"image_id": "b", "bytes": 1_000_000, "gps_found": False,
+                         "duration_ms": 300,
+                         "variants": [{"size": 150, "bytes": 2000}]})
+    table.put_item(Item={"image_id": "legacy", "bytes": 5})  # older worker: counted, not summed
+    status, body = call("GET", "/api/summary")
+    assert status == 200
+    assert (body["images"], body["detailed"]) == (3, 2)
+    assert (body["originalBytes"], body["outputBytes"]) == (3_000_000, 17_000)
+    assert body["gpsRemoved"] == 1 and body["processingMs"] == 800 and body["truncated"] is False

@@ -7,6 +7,7 @@ API routes (all need the demo code in the `x-demo-code` header):
   GET  /api/status       queue depth, in-flight, DLQ depth and ECS worker counts (live scaling)
   POST /api/burst        server-side copies of a seed image to show scale-out (max 100)
   POST /api/sample       process a bundled 4000x3000 photo that has GPS + camera EXIF
+  GET  /api/summary      lifetime totals: images, bytes in/out, GPS removed
 The browser uploads straight to S3; this function never handles image bytes.
 """
 
@@ -35,6 +36,7 @@ SERVICE = os.environ.get("SERVICE_NAME", "")
 CODE_PARAM = os.environ.get("CODE_PARAMETER", "")
 SEED_KEY = os.environ.get("SEED_KEY", "seed/sample.jpg")
 SAMPLE_KEY = os.environ.get("SAMPLE_KEY", "seed/sample-gps.jpg")
+TABLE_NAME = os.environ.get("TABLE_NAME", "")
 MAX_BYTES = 10 * 1024 * 1024
 BURST_MAX = 100
 TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -43,6 +45,7 @@ s3 = boto3.client("s3", region_name=REGION, config=Config(signature_version="s3v
 sqs = boto3.client("sqs", region_name=REGION)
 ecs = boto3.client("ecs", region_name=REGION)
 ssm = boto3.client("ssm", region_name=REGION)
+ddb = boto3.resource("dynamodb", region_name=REGION)
 _code_cache: dict[str, str] = {}
 
 
@@ -61,7 +64,9 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "application/javascript; charset=utf-8"),
           "/styles.css": ("styles.css", "text/css; charset=utf-8")}
 SECURITY_HEADERS = {
-    "content-security-policy": ("default-src 'self'; img-src 'self' data: https://*.amazonaws.com; "
+    "content-security-policy": ("default-src 'self'; "
+                                "img-src 'self' data: https://*.amazonaws.com "
+                                "https://raw.githubusercontent.com; "
                                 "connect-src 'self' https://*.amazonaws.com; base-uri 'none'; "
                                 "form-action 'self'; frame-ancestors 'none'"),
     "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
@@ -234,6 +239,31 @@ def status(_event: dict) -> dict:
                        "time": datetime.now(UTC).isoformat()})
 
 
+def summary(_event: dict) -> dict:
+    """Lifetime totals from the DynamoDB metadata table (bounded scan: 5 pages)."""
+    table = ddb.Table(TABLE_NAME)
+    totals = {"images": 0, "detailed": 0, "originalBytes": 0, "outputBytes": 0, "gpsRemoved": 0,
+              "processingMs": 0}
+    kwargs = {"ProjectionExpression": "#b, variants, gps_found, duration_ms",
+              "ExpressionAttributeNames": {"#b": "bytes"}}
+    truncated = False
+    for page_no in range(5):
+        page = table.scan(**kwargs)
+        for item in page.get("Items", []):
+            totals["images"] += 1
+            if item.get("variants"):  # items written by the current worker carry full details
+                totals["detailed"] += 1
+                totals["originalBytes"] += int(item["bytes"])
+                totals["outputBytes"] += sum(int(v["bytes"]) for v in item["variants"])
+                totals["gpsRemoved"] += 1 if item.get("gps_found") else 0
+                totals["processingMs"] += int(item.get("duration_ms", 0))
+        if "LastEvaluatedKey" not in page:
+            break
+        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+        truncated = page_no == 4
+    return _resp(200, {**totals, "truncated": truncated})
+
+
 def burst(event: dict) -> dict:
     try:
         count = int(_body(event).get("count", 25))
@@ -255,7 +285,7 @@ def burst(event: dict) -> dict:
 
 ROUTES = {("POST", "/api/upload-url"): upload_url, ("GET", "/api/images"): images,
           ("GET", "/api/status"): status, ("POST", "/api/burst"): burst,
-          ("POST", "/api/sample"): sample}
+          ("POST", "/api/sample"): sample, ("GET", "/api/summary"): summary}
 
 
 def handler(event: dict, _context=None) -> dict:

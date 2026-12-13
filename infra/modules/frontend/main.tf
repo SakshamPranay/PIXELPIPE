@@ -15,6 +15,8 @@ variable "dlq_url" { type = string }
 variable "dlq_arn" { type = string }
 variable "cluster_name" { type = string }
 variable "service_name" { type = string }
+variable "table_name" { type = string }
+variable "table_arn" { type = string }
 
 variable "force_destroy" {
   type    = bool
@@ -166,6 +168,11 @@ data "aws_iam_policy_document" "api" {
     resources = [local.service_arn]
   }
   statement {
+    sid       = "ReadLifetimeTotals"
+    actions   = ["dynamodb:Scan"]
+    resources = [var.table_arn]
+  }
+  statement {
     sid       = "ReadAccessCode"
     actions   = ["ssm:GetParameter"]
     resources = [aws_ssm_parameter.code.arn]
@@ -205,6 +212,7 @@ resource "aws_lambda_function" "api" {
       CODE_PARAMETER = aws_ssm_parameter.code.name
       SEED_KEY       = "seed/sample.jpg"
       SAMPLE_KEY     = "seed/sample-gps.jpg"
+      TABLE_NAME     = var.table_name
     }
   }
 
