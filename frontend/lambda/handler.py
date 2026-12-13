@@ -5,7 +5,7 @@ API routes (all need the demo code in the `x-demo-code` header):
   POST /api/upload-url   presigned POST for the uploads bucket (image types, max 10 MB, 5 min)
   GET  /api/images       newest processed images with short-lived presigned thumbnail URLs
   GET  /api/status       queue depth, in-flight, DLQ depth and ECS worker counts (live scaling)
-  POST /api/burst        server-side copies of a seed image to show scale-out (max 100)
+  POST /api/burst        server-side copies of a seed image to show scale-out (max 1000)
   POST /api/sample       process a bundled 4000x3000 photo that has GPS + camera EXIF
   GET  /api/summary      lifetime totals: images, bytes in/out, GPS removed
 The browser uploads straight to S3; this function never handles image bytes.
@@ -38,7 +38,7 @@ SEED_KEY = os.environ.get("SEED_KEY", "seed/sample.jpg")
 SAMPLE_KEY = os.environ.get("SAMPLE_KEY", "seed/sample-gps.jpg")
 TABLE_NAME = os.environ.get("TABLE_NAME", "")
 MAX_BYTES = 10 * 1024 * 1024
-BURST_MAX = 100
+BURST_MAX = 1000
 TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
 
 s3 = boto3.client("s3", region_name=REGION, config=Config(signature_version="s3v4"))
@@ -278,7 +278,7 @@ def burst(event: dict) -> dict:
         s3.copy_object(Bucket=UPLOADS, Key=f"burst/{batch}/img-{i:03d}.jpg",
                        CopySource={"Bucket": UPLOADS, "Key": SEED_KEY}, TaggingDirective="REPLACE")
 
-    with ThreadPoolExecutor(max_workers=10) as pool:
+    with ThreadPoolExecutor(max_workers=20) as pool:
         list(pool.map(copy, range(count)))
     return _resp(200, {"sent": count, "batch": batch})
 

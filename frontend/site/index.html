@@ -34,7 +34,7 @@
         <p class="lead">Every photo you upload is picked up by an AWS pipeline that resizes it into three web-ready WebP sizes, removes the GPS and camera data hidden inside it, and scales its workers up and down with the queue.</p>
         <div class="cta">
           <button id="heroSample" type="button" class="primary">Process a sample photo</button>
-          <button id="heroBurst" type="button" class="ghost">Send a 50-image burst</button>
+          <button id="heroBurst" type="button" class="ghost">Send a 500-image burst</button>
         </div>
       </div>
       <div class="tiles" aria-label="Lifetime totals">
@@ -83,8 +83,8 @@
         </div>
         <div class="row">
           <div><strong>Scaling demo</strong>
-            <span class="hint">Send <output id="burstN">50</output> copies of a photo and watch the workers scale out.</span></div>
-          <input id="burstRange" type="range" min="10" max="100" step="10" value="50" aria-label="Burst size">
+            <span class="hint">Send <output id="burstN">500</output> copies of a photo (a 3000 &times; 2000 JPEG) and watch the workers scale out. 200 or more makes ECS add several workers.</span></div>
+          <input id="burstRange" type="range" min="50" max="1000" step="50" value="500" aria-label="Burst size">
           <button id="burstBtn" type="button" class="secondary">Send burst</button>
         </div>
       </div>

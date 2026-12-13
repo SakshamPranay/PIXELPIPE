@@ -10,7 +10,7 @@ the evaluation could not wait for that.
 whitelist of three files, strict CSP, HSTS, nosniff) and the JSON API. Browsers upload directly to S3 with a
 short-lived presigned POST limited to image types and 10 MB; the Lambda never handles image bytes. Every `/api`
 call needs a demo access code, stored as an SSM SecureString and compared in constant time. The API is throttled
-(10 req/s, burst 20) and the burst endpoint is capped at 100 copies. The whole module is off unless
+(10 req/s, burst 20) and the burst endpoint is capped at 1000 copies. The whole module is off unless
 `enable_frontend = true`.
 
 **Consequences:** No public bucket, no extra service to verify, about 27 s to deploy. The trade-offs: no CDN

@@ -121,7 +121,7 @@ def main() -> int:
     b = requests.post(base + "/api/burst", headers=hdr, json={"count": 10}, timeout=60)
     check("burst of 10 accepted", b.status_code == 200 and b.json().get("sent") == 10)
     check("burst above the limit refused",
-          requests.post(base + "/api/burst", headers=hdr, json={"count": 500}, timeout=20).status_code == 400)
+          requests.post(base + "/api/burst", headers=hdr, json={"count": 5000}, timeout=20).status_code == 400)
 
     failed = [n for n, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")

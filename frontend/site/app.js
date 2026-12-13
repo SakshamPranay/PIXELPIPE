@@ -364,7 +364,7 @@ $("sampleBtn").addEventListener("click", sendSample);
 $("heroSample").addEventListener("click", sendSample);
 $("burstRange").addEventListener("input", (e) => { $("burstN").textContent = e.target.value; });
 $("burstBtn").addEventListener("click", () => sendBurst(+$("burstRange").value));
-$("heroBurst").addEventListener("click", () => sendBurst(50));
+$("heroBurst").addEventListener("click", () => sendBurst(500));
 
 /* ---------- start ---------- */
 lock(!code);

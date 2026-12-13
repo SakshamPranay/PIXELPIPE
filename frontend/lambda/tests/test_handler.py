@@ -85,7 +85,7 @@ def test_burst_copies_seed_and_enforces_limit(aws):
     assert (status, body["sent"]) == (200, 7)
     keys = aws.list_objects_v2(Bucket="pp-up", Prefix="burst/")["KeyCount"]
     assert keys == 7
-    assert call("POST", "/api/burst", {"count": 101})[0] == 400
+    assert call("POST", "/api/burst", {"count": 1001})[0] == 400
     assert call("POST", "/api/burst", {"count": "abc"})[0] == 400
 
 
