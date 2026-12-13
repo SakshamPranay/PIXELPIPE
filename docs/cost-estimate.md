@@ -43,6 +43,11 @@ endpoints in one AZ for non-production.
 5. VPC endpoints: 5 interface endpoints, 2 AZs (and a NAT gateway as the alternative).
 6. AWS KMS, 1 customer-managed key. CloudWatch: 1 dashboard, 6 alarms, a few custom metrics.
 
+## Web front end (dev only)
+API Gateway HTTP API, one Lambda (256 MB, a few hundred ms per call) and two log groups: **cents per month** at demo
+volume (HTTP API is about $1 per million requests; Lambda has a free tier). The status panel polls every
+3 s, so leave the page closed when not demoing. CloudFront, WAF and a custom domain are not used.
+
 ## Hygiene
 - Tags on everything through the provider `default_tags`: Project, Environment, Owner, CostCenter, ManagedBy.
 - AWS Budget alert at USD 5 per month (`infra/shared`), email alerts to the owner. Activate the `Project`

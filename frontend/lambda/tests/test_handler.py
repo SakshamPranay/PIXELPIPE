@@ -9,7 +9,8 @@ from moto import mock_aws
 os.environ.update({
     "AWS_ACCESS_KEY_ID": "t", "AWS_SECRET_ACCESS_KEY": "t", "AWS_DEFAULT_REGION": "ap-southeast-1",
     "AWS_REGION": "ap-southeast-1", "UPLOADS_BUCKET": "pp-up", "THUMBS_BUCKET": "pp-th",
-    "CLUSTER_NAME": "c", "SERVICE_NAME": "s", "CODE_PARAMETER": "/pp/code"})
+    "CLUSTER_NAME": "c", "SERVICE_NAME": "s", "CODE_PARAMETER": "/pp/code",
+    "SITE_DIR": os.path.join(os.path.dirname(__file__), "..", "..", "site")})
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import handler
 
@@ -100,3 +101,14 @@ def test_status_reports_queue_and_workers(aws, monkeypatch):
     assert status == 200
     assert body["workers"] == {"running": 3, "desired": 5, "pending": 2}
     assert body["queue"]["waiting"] == 1 and body["queue"]["failed"] == 0
+
+
+def test_serves_the_page_without_a_code(aws):
+    for path, ctype in (("/", "text/html"), ("/app.js", "javascript"), ("/styles.css", "text/css")):
+        event = {"requestContext": {"http": {"method": "GET"}}, "rawPath": path, "headers": {}}
+        resp = handler.handler(event)
+        assert resp["statusCode"] == 200 and ctype in resp["headers"]["content-type"]
+        assert "frame-ancestors 'none'" in resp["headers"]["content-security-policy"]
+    missing = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/../handler.py",
+               "headers": {}}
+    assert handler.handler(missing)["statusCode"] == 404
