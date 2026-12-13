@@ -23,10 +23,10 @@ variable "project" {
   default = "pixelpipe"
 }
 
-variable "github_repo" {
-  description = "owner/name of the GitHub repository allowed to assume the CI roles"
+variable "github_sub_prefix" {
+  description = "OIDC subject prefix. GitHub now embeds immutable IDs: repo:<owner>@<owner_id>/<repo>@<repo_id> (see the sub claim of a workflow run)"
   type        = string
-  default     = "SakshamPranay/PIXELPIPE"
+  default     = "repo:SakshamPranay@67464926/PIXELPIPE@1494874361"
 }
 
 variable "environments" {
@@ -113,7 +113,7 @@ data "aws_iam_policy_document" "trust_plan" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:pull_request"]
+      values   = ["${var.github_sub_prefix}:pull_request"]
     }
   }
 }
@@ -167,7 +167,7 @@ data "aws_iam_policy_document" "trust_deploy" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:environment:${each.key}"]
+      values   = ["${var.github_sub_prefix}:environment:${each.key}"]
     }
   }
 }
