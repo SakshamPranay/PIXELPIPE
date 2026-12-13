@@ -1,12 +1,30 @@
-/* PixelPipe web client: no build step, no dependencies. */
+/* PixelPipe web client: no build step, no dependencies. Text is always set with textContent. */
 "use strict";
 const $ = (id) => document.getElementById(id);
 const MAX_BYTES = 10 * 1024 * 1024;
 const TYPES = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" };
 let code = sessionStorage.getItem("pp_code") || "";
-let pending = new Map();        // folder -> {li, started}
+const pending = new Map();      // folder -> {st, bar, started}
 let galleryTimer = null;
-let lastIds = "";
+let lastKey = "";
+
+/* ---------- helpers ---------- */
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") el.className = v; else if (k === "text") el.textContent = v; else el.setAttribute(k, v);
+  }
+  el.append(...kids.filter((x) => x !== null && x !== undefined));
+  return el;
+}
+const fmtBytes = (n) => n == null ? "?" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(2)} MB`;
+const fmtRes = (w, hgt) => (w && hgt) ? `${w} × ${hgt}` : "?";
+// 99.5% must not read as "100%": keep one decimal at the very top end
+const smaller = (before, after) => {
+  const v = (1 - after / before) * 100;
+  return v >= 99 ? `${Math.min(99.9, v).toFixed(1)}%` : `${Math.max(0, Math.round(v))}%`;
+};
+const variant = (img, size) => img.variants.find((v) => v.size === size);
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -23,8 +41,8 @@ async function api(path, opts = {}) {
 
 function lock(locked) {
   $("lockNote").hidden = !locked;
-  document.querySelectorAll("main .panel").forEach((p) => p.style.opacity = locked ? .45 : 1);
-  if (locked) { sessionStorage.removeItem("pp_code"); }
+  document.querySelectorAll("main .panel").forEach((p) => { p.style.opacity = locked ? 0.45 : 1; });
+  if (locked) sessionStorage.removeItem("pp_code");
 }
 
 $("codeForm").addEventListener("submit", (e) => {
@@ -47,33 +65,91 @@ async function refreshStatus() {
 }
 
 /* ---------- gallery ---------- */
+function card(img) {
+  const o = img.original, t = variant(img, 400);
+  const cap = h("figcaption", {}, h("b", { text: img.name }));
+  if (o && t) {
+    cap.append(
+      h("span", { class: "dims", text: `${fmtRes(o.width, o.height)} · ${fmtBytes(o.bytes)}` }),
+      h("span", { class: "dims to", text: `→ ${fmtRes(t.width, t.height)} · ${fmtBytes(t.bytes)}` }),
+      h("span", { class: "pill", text: `-${smaller(o.bytes, t.bytes)}` }));
+  }
+  const fig = h("figure", { tabindex: "0", role: "button", "aria-label": `Compare ${img.name}` },
+    h("img", { src: img.thumb, alt: img.name, loading: "lazy" }), cap);
+  const open = () => openCompare(img);
+  fig.addEventListener("click", open);
+  fig.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  return fig;
+}
+
 async function loadGallery() {
   if (!code) return;
   try {
-    const { images } = await api("/api/images?limit=24");
-    const ids = images.map((i) => i.id).join("|");
-    $("gCount").textContent = images.length ? `${images.length} newest` : "";
+    const { images } = await api("/api/images?limit=12");
+    const key = images.map((i) => i.id + (i.original ? "+" : "-")).join("|");
+    $("gCount").textContent = images.length ? `${images.length} newest, click one to compare` : "";
     $("empty").hidden = images.length > 0;
-    if (ids !== lastIds) {
-      lastIds = ids;
-      $("gallery").replaceChildren(...images.map((img) => {
-        const fig = document.createElement("figure");
-        const el = document.createElement("img");
-        el.src = img.thumb; el.alt = img.name; el.loading = "lazy";
-        const cap = document.createElement("figcaption"); cap.textContent = img.name;
-        fig.append(el, cap);
-        fig.addEventListener("click", () => openViewer(img));
-        return fig;
-      }));
-    }
+    if (key !== lastKey) { lastKey = key; $("gallery").replaceChildren(...images.map(card)); }
     for (const img of images) {
       const p = pending.get(img.folder);
-      if (p) { done(p, Math.round((Date.now() - p.started) / 1000)); pending.delete(img.folder); }
+      if (p) { finish(p, img); pending.delete(img.folder); }
     }
-  } catch (err) { /* status line reports auth problems */ }
+  } catch (err) { /* the status line reports auth problems */ }
 }
-function openViewer(img) {
-  $("viewerImg").src = img.full; $("viewerImg").alt = img.name; $("viewer").showModal();
+
+/* ---------- before / after comparison ---------- */
+function pane(title, src, alt, rows) {
+  return h("section", { class: "pane" }, h("h4", { text: title }),
+    h("img", { src, alt }),
+    h("dl", {}, ...rows.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])));
+}
+
+function removedList(exif) {
+  const items = [];
+  if (exif.gps) items.push("GPS location");
+  if (exif.camera) items.push(`camera model (${exif.camera})`);
+  if (exif.taken) items.push(`capture time (${exif.taken})`);
+  if (!items.length && exif.found) items.push("other EXIF metadata");
+  return items;
+}
+
+function openCompare(img) {
+  const root = $("cmp"); root.replaceChildren(h("h3", { text: img.name }));
+  const o = img.original;
+  if (!o) {
+    root.append(h("p", { class: "hint", text: "This image was processed by an earlier worker version, so the original details were not recorded. Upload it again to see the full comparison." }),
+      h("img", { src: img.full, alt: img.name, class: "solo" }));
+    $("viewer").showModal(); return;
+  }
+  const big = variant(img, 800) || img.variants[img.variants.length - 1];
+  const megapixels = ((o.width * o.height) / 1e6).toFixed(1);
+  root.append(h("div", { class: "ba" },
+    pane("BEFORE: the original upload", o.url, "original", [
+      ["Resolution", `${fmtRes(o.width, o.height)} (${megapixels} MP)`], ["File size", fmtBytes(o.bytes)], ["Format", o.format || "?"]]),
+    pane(`AFTER: the ${big.size} px version`, big.url, `${big.size} px version`, [
+      ["Resolution", fmtRes(big.width, big.height)], ["File size", `${fmtBytes(big.bytes)} (${smaller(o.bytes, big.bytes)} smaller)`], ["Format", "WebP"]])));
+
+  root.append(h("h4", { text: "All outputs, shown at their true pixel size (scaled down only if the window is narrower)" }),
+    h("div", { class: "true" }, ...img.variants.map((v) => h("figure", {},
+      h("img", { src: v.url, width: v.width, alt: `${v.size} px version` }),
+      h("figcaption", { text: `${v.size} px: ${fmtRes(v.width, v.height)} · ${fmtBytes(v.bytes)}` })))));
+
+  const rows = [["Original", o.bytes], ...img.variants.map((v) => [`${v.size} px`, v.bytes])];
+  root.append(h("h4", { text: "File size" }), h("div", { class: "bars" }, ...rows.map(([label, n]) => {
+    const fill = h("i"); fill.style.width = Math.max(0.8, (n / o.bytes) * 100) + "%";
+    return h("div", { class: "barrow" }, h("span", { text: label }), h("div", { class: "track" }, fill), h("em", { text: fmtBytes(n) }));
+  })));
+
+  const total = img.variants.reduce((a, v) => a + v.bytes, 0);
+  const removed = removedList(img.exif);
+  const facts = [
+    removed.length ? `Privacy: removed from every output: ${removed.join(", ")}.` : "Privacy: no EXIF metadata was embedded in this file; the outputs carry none either.",
+    `Total: ${fmtBytes(total)} for all ${img.variants.length} sizes vs ${fmtBytes(o.bytes)} original (${smaller(o.bytes, total)} smaller).`,
+    `Work done: ${o.format || "image"} → WebP (quality 80), rotation applied, never upscaled.`,
+    `Speed: resized in ${img.processingMs} ms by worker ${img.worker}` + (img.totalSeconds != null ? `; ${img.totalSeconds} s from upload to ready (includes queueing and any worker start-up).` : "."),
+  ];
+  root.append(h("ul", { class: "facts" }, ...facts.map((f) => h("li", { text: f }))));
+  $("viewer").showModal();
 }
 $("viewerClose").addEventListener("click", () => $("viewer").close());
 $("viewer").addEventListener("click", (e) => { if (e.target === $("viewer")) $("viewer").close(); });
@@ -85,14 +161,20 @@ function watchGallery() {
 }
 
 /* ---------- upload ---------- */
-function done(p, secs) { p.st.textContent = `processed in ${secs}s`; p.st.className = "st ok"; p.bar.remove(); }
+function finish(p, img) {
+  const secs = Math.round((Date.now() - p.started) / 1000);
+  const o = img.original, t = variant(img, 400);
+  p.st.textContent = o && t
+    ? `done in ${secs}s · ${fmtRes(o.width, o.height)} ${fmtBytes(o.bytes)} → ${fmtRes(t.width, t.height)} ${fmtBytes(t.bytes)} (${smaller(o.bytes, t.bytes)} smaller)`
+    : `processed in ${secs}s`;
+  p.st.className = "st ok"; p.bar.remove();
+}
 
 function addRow(name) {
-  const li = document.createElement("li");
-  const nm = document.createElement("span"); nm.className = "nm"; nm.textContent = name;
-  const st = document.createElement("span"); st.className = "st"; st.textContent = "starting\u2026";
-  const bar = document.createElement("progress"); bar.max = 100; bar.value = 0;
-  li.append(nm, st, bar); $("uploads").prepend(li);
+  const li = h("li", {});
+  const st = h("span", { class: "st", text: "starting…" });
+  const bar = h("progress", { max: "100", value: "0" });
+  li.append(h("span", { class: "nm", text: name }), st, bar); $("uploads").prepend(li);
   return { li, st, bar };
 }
 
@@ -110,12 +192,12 @@ async function uploadOne(file) {
       Object.entries(sig.fields).forEach(([k, v]) => form.append(k, v));
       form.append("file", file);                       // the file must be the last field
       const xhr = new XMLHttpRequest(); xhr.open("POST", sig.url);
-      xhr.upload.onprogress = (e) => { if (e.lengthComputable) { row.bar.value = (e.loaded / e.total) * 100; row.st.textContent = "uploading\u2026"; } };
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) { row.bar.value = (e.loaded / e.total) * 100; row.st.textContent = "uploading…"; } };
       xhr.onload = () => (xhr.status === 204 || xhr.status === 200 || xhr.status === 201) ? resolve() : reject(new Error(`upload rejected (${xhr.status})`));
       xhr.onerror = () => reject(new Error("network error during upload"));
       xhr.send(form);
     });
-    row.st.textContent = "queued, waiting for a worker\u2026"; row.bar.removeAttribute("value");
+    row.st.textContent = "queued, waiting for a worker…"; row.bar.removeAttribute("value");
     pending.set(sig.key.split("/")[1], { ...row, started: Date.now() });
     watchGallery(); refreshStatus();
   } catch (err) { fail(err.message); }
@@ -128,6 +210,19 @@ const drop = $("drop");
 ["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", (e) => handleFiles(e.dataTransfer.files));
 drop.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); } });
+
+/* ---------- sample photo (carries GPS + camera EXIF) ---------- */
+$("sampleBtn").addEventListener("click", async () => {
+  if (!code) return lock(true);
+  const btn = $("sampleBtn"); btn.disabled = true;
+  try {
+    const r = await api("/api/sample", { method: "POST", body: "{}" });
+    const row = addRow("Marina_Bay_4000x3000.jpg (sample, 2.9 MB with GPS)");
+    row.st.textContent = "queued, waiting for a worker…"; row.bar.removeAttribute("value");
+    pending.set(r.key.split("/")[1], { ...row, started: Date.now() });
+    watchGallery(); refreshStatus();
+  } catch (err) { toast(err.message); } finally { setTimeout(() => { btn.disabled = false; }, 2500); }
+});
 
 /* ---------- burst demo ---------- */
 $("burstRange").addEventListener("input", (e) => { $("burstN").textContent = e.target.value; });

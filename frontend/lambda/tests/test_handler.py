@@ -112,3 +112,53 @@ def test_serves_the_page_without_a_code(aws):
     missing = {"requestContext": {"http": {"method": "GET"}}, "rawPath": "/../handler.py",
                "headers": {}}
     assert handler.handler(missing)["statusCode"] == 404
+
+
+def _put_processed(s3, folder="20260102000000-bbbbbbbb", stem="trip", with_meta=True):
+    base = f"web/{folder}/{stem}"
+    dims = {"150": (150, 113, 3000), "400": (400, 300, 14000), "800": (800, 600, 52000)}
+    for size in dims:
+        s3.put_object(Bucket="pp-th", Key=f"{base}/{size}.webp", Body=b"x" * 10)
+    if with_meta:
+        meta = {"version": 1, "source_bucket": "pp-up", "source_key": f"web/{folder}/{stem}.jpg",
+                "original": {"width": 4000, "height": 3000, "bytes": 2_900_000, "format": "JPEG"},
+                "format": "webp",
+                "variants": [{"size": int(s), "width": w, "height": h, "bytes": b,
+                              "key": f"{base}/{s}.webp"} for s, (w, h, b) in dims.items()],
+                "exif": {"found": True, "gps": True, "camera": "Apple iPhone 15 Pro",
+                         "taken": "2026:12:13 18:41:07"},
+                "processing_ms": 412, "worker": "3f2a9c1d77aa",
+                "processed_at": "2026-01-02T00:00:06+00:00"}
+        s3.put_object(Bucket="pp-th", Key=f"{base}/meta.json", Body=json.dumps(meta))
+
+
+def test_images_include_original_vs_variants_comparison(aws):
+    _put_processed(aws)
+    status, body = call("GET", "/api/images")
+    assert status == 200
+    item = body["images"][0]
+    assert item["original"]["width"] == 4000 and item["original"]["bytes"] == 2_900_000
+    assert item["original"]["url"].startswith("https://") and "pp-up" in item["original"]["url"]
+    assert [v["size"] for v in item["variants"]] == [150, 400, 800]
+    v400 = item["variants"][1]
+    assert (v400["width"], v400["height"], v400["bytes"]) == (400, 300, 14000)
+    assert item["exif"]["gps"] is True and item["exif"]["camera"] == "Apple iPhone 15 Pro"
+    assert item["processingMs"] == 412 and item["worker"] == "3f2a9c1d"
+    assert item["totalSeconds"] == 6 and item["thumb"] != item["full"]
+
+
+def test_images_without_meta_fall_back_to_sizes_only(aws):
+    _put_processed(aws, with_meta=False)
+    item = call("GET", "/api/images")[1]["images"][0]
+    assert item["original"] is None
+    assert [v["bytes"] for v in item["variants"]] == [10, 10, 10]
+
+
+def test_sample_copies_the_gps_photo_into_the_upload_prefix(aws):
+    aws.put_object(Bucket="pp-up", Key="seed/sample-gps.jpg", Body=b"jpegbytes")
+    status, body = call("POST", "/api/sample", {})
+    assert status == 200 and body["key"].startswith("web/")
+    assert body["key"].endswith("/Marina_Bay_4000x3000.jpg")
+    copied = aws.get_object(Bucket="pp-up", Key=body["key"])
+    assert copied["Body"].read() == b"jpegbytes" and copied["ContentType"] == "image/jpeg"
+    assert call("POST", "/api/sample", {}, code="wrong")[0] == 401

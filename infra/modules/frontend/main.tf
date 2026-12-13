@@ -62,6 +62,15 @@ resource "aws_ssm_parameter" "code" {
 }
 
 # Sample photo used by the "scaling demo" burst button.
+# 4000x3000 photo carrying GPS + camera EXIF, used by the "process a sample photo" button.
+resource "aws_s3_object" "seed_gps" {
+  bucket       = var.uploads_bucket_id
+  key          = "seed/sample-gps.jpg"
+  source       = "${path.module}/../../../frontend/seed/sample-gps.jpg"
+  etag         = filemd5("${path.module}/../../../frontend/seed/sample-gps.jpg")
+  content_type = "image/jpeg"
+}
+
 resource "aws_s3_object" "seed" {
   bucket       = var.uploads_bucket_id
   key          = "seed/sample.jpg"
@@ -122,9 +131,9 @@ data "aws_iam_policy_document" "api" {
     resources = ["${var.uploads_bucket_arn}/web/*", "${var.uploads_bucket_arn}/burst/*"]
   }
   statement {
-    sid       = "ReadSeed"
+    sid       = "ReadSeedAndShowOriginals"
     actions   = ["s3:GetObject"]
-    resources = ["${var.uploads_bucket_arn}/seed/*"]
+    resources = ["${var.uploads_bucket_arn}/seed/*", "${var.uploads_bucket_arn}/web/*"]
   }
   statement {
     sid       = "ListThumbnails"
@@ -195,6 +204,7 @@ resource "aws_lambda_function" "api" {
       SERVICE_NAME   = var.service_name
       CODE_PARAMETER = aws_ssm_parameter.code.name
       SEED_KEY       = "seed/sample.jpg"
+      SAMPLE_KEY     = "seed/sample-gps.jpg"
     }
   }
 

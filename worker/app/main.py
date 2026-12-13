@@ -25,7 +25,7 @@ from . import config as config_module
 from .config import Config
 from .logs import emit_metrics, log
 from .processor import build_variants
-from .store import Store, image_id
+from .store import Store, build_meta, image_id
 
 
 def _worker_id() -> str:
@@ -125,6 +125,10 @@ class Worker:
 
         started = time.monotonic()
         processed = build_variants(data, self.cfg.sizes, self.cfg.max_image_pixels)
+        processing_ms = int((time.monotonic() - started) * 1000)
+        meta = build_meta(bucket=bucket, key=key, source_bytes=len(data), processed=processed,
+                          processing_ms=processing_ms, worker_id=self.worker_id)
+        self.store.upload_meta(key, meta)  # before the variants: listed once sizes exist
         output_keys = self.store.upload_variants(key, processed)
         duration_ms = int((time.monotonic() - started) * 1000)
         created = self.store.record(
