@@ -13,7 +13,9 @@ PREVIOUS=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" 
 echo "current task definition: $PREVIOUS"
 [ -n "${GITHUB_OUTPUT:-}" ] && echo "previous=$PREVIOUS" >> "$GITHUB_OUTPUT"
 
-aws ecs describe-task-definition --task-definition "$PREVIOUS" --query taskDefinition \
+# Base the new revision on the LATEST revision of the family (picks up Terraform changes),
+# not on what the service currently runs (that is only used for rollback).
+aws ecs describe-task-definition --task-definition "pixelpipe-${ENV}-worker" --query taskDefinition \
  | jq --arg IMG "$IMAGE" '
      .containerDefinitions[0].image = $IMG
      | del(.taskDefinitionArn,.revision,.status,.requiresAttributes,.compatibilities,.registeredAt,.registeredBy)' \

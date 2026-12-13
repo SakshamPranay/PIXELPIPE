@@ -254,8 +254,9 @@ resource "aws_ecs_task_definition" "worker" {
     cpu_architecture        = "X86_64"
   }
 
-  # Fargate has no tmpfs; a bind volume gives the read-only container a writable /tmp.
-  volume { name = "tmp" }
+  # Fargate has no tmpfs; a bind volume gives the read-only container a writable /scratch
+  # (the image declares VOLUME /scratch owned by the non-root user).
+  volume { name = "scratch" }
 
   container_definitions = jsonencode([{
     name                   = "worker"
@@ -270,14 +271,14 @@ resource "aws_ecs_task_definition" "worker" {
       { name = "TABLE_NAME", value = var.table_name },
       { name = "ENVIRONMENT", value = var.environment },
       { name = "AWS_DEFAULT_REGION", value = var.region },
-      { name = "HEALTH_FILE", value = "/tmp/heartbeat" },
+      { name = "HEALTH_FILE", value = "/scratch/heartbeat" },
       { name = "WEBHOOK_URL", value = var.webhook_url },
     ]
     secrets = [
       { name = "SIZES", valueFrom = aws_ssm_parameter.sizes.arn },
       { name = "WEBHOOK_TOKEN", valueFrom = aws_ssm_parameter.webhook_token.arn },
     ]
-    mountPoints = [{ sourceVolume = "tmp", containerPath = "/tmp", readOnly = false }]
+    mountPoints = [{ sourceVolume = "scratch", containerPath = "/scratch", readOnly = false }]
     healthCheck = {
       command     = ["CMD-SHELL", "python -m app.health"]
       interval    = 30

@@ -18,7 +18,7 @@ class Config:
     table_name: str
     sizes: tuple[int, ...]
     environment: str
-    health_file: str = "/tmp/heartbeat"
+    health_file: str = "/scratch/heartbeat"
     wait_seconds: int = 20
     batch_size: int = 10
     max_image_pixels: int = 100_000_000
@@ -48,7 +48,7 @@ def load() -> Config:
         table_name=_required("TABLE_NAME"),
         sizes=parse_sizes(os.environ.get("SIZES", "150,400,800")),
         environment=os.environ.get("ENVIRONMENT", "dev"),
-        health_file=os.environ.get("HEALTH_FILE", "/tmp/heartbeat"),
+        health_file=os.environ.get("HEALTH_FILE", "/scratch/heartbeat"),
         wait_seconds=int(os.environ.get("WAIT_SECONDS", "20")),
         batch_size=int(os.environ.get("BATCH_SIZE", "10")),
         webhook_url=os.environ.get("WEBHOOK_URL", ""),
