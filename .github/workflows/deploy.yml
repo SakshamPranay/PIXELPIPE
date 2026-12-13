@@ -87,7 +87,7 @@ jobs:
       - id: deploy
         name: Roll out (rolling update + circuit breaker)
         run: scripts/deploy_ecs.sh dev "${{ needs.build.outputs.image_ref }}"
-      - name: Smoke test (gate: scale-to-zero means "stable" alone proves nothing)
+      - name: "Smoke test (gate: with scale-to-zero, a stable service alone proves nothing)"
         run: python scripts/smoke.py --env dev --timeout 600
       - name: Roll back on failure
         if: failure() && steps.deploy.outputs.previous != ''
