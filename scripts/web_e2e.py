@@ -113,6 +113,11 @@ def main() -> int:
 
     prove_the_work(base, hdr, args.timeout)
 
+    sm = requests.get(base + "/api/summary", headers=hdr, timeout=30).json()
+    check("lifetime totals (images, bytes in/out, GPS removed)",
+          sm["images"] >= 1 and sm["detailed"] >= 1 and sm["outputBytes"] < sm["originalBytes"] / 10
+          and sm["gpsRemoved"] >= 1, f"{sm['images']} images, {sm['gpsRemoved']} with GPS removed")
+
     b = requests.post(base + "/api/burst", headers=hdr, json={"count": 10}, timeout=60)
     check("burst of 10 accepted", b.status_code == 200 and b.json().get("sent") == 10)
     check("burst above the limit refused",

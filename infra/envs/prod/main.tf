@@ -100,6 +100,8 @@ module "frontend" {
   dlq_arn            = module.queue.dlq_arn
   cluster_name       = module.compute.cluster_name
   service_name       = module.compute.service_name
+  table_name         = module.data.table_name
+  table_arn          = module.data.table_arn
   force_destroy      = var.force_destroy
   log_retention_days = var.log_retention_days
 }
