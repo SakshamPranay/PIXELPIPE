@@ -2,6 +2,7 @@
 REGION       ?= ap-southeast-1
 ENV          ?= dev
 ALERT_EMAIL  ?=
+IMAGE_TAG    ?= bootstrap
 COUNT        ?= 1000
 ACCOUNT       = $(shell aws sts get-caller-identity --query Account --output text)
 STATE_BUCKET  = pixelpipe-tfstate-$(ACCOUNT)
@@ -30,11 +31,11 @@ shared:
 
 up:
 	cd infra/envs/$(ENV) && terraform init -reconfigure $(TF_BACKEND) -backend-config="key=envs/$(ENV).tfstate" \
-	  && terraform apply -var="alert_email=$(ALERT_EMAIL)"
+	  && terraform apply -var="alert_email=$(ALERT_EMAIL)" -var="image_tag=$(IMAGE_TAG)"
 
 down:
 	cd infra/envs/$(ENV) && terraform init -reconfigure $(TF_BACKEND) -backend-config="key=envs/$(ENV).tfstate" \
-	  && terraform destroy -var="alert_email=$(ALERT_EMAIL)"
+	  && terraform destroy -var="alert_email=$(ALERT_EMAIL)" -var="image_tag=$(IMAGE_TAG)"
 
 push:
 	@test -n "$(TAG)" || (echo "usage: make push TAG=v0.1.0" && exit 1)
