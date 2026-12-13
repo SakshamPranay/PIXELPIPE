@@ -30,7 +30,8 @@ make push TAG=v0.1.0                      # 4. first image (CI does this from no
 make smoke ENV=dev                        # 5. upload 1 image, expect 3 thumbnails + DynamoDB item DONE
 ```
 After step 3 **confirm the SNS subscription email**, or alarms will not reach you.
-Step 4 is optional if you let CI build the first image; the service starts at 0 tasks, so step 3 works without an image.
+Step 3 uses `IMAGE_TAG=bootstrap` by default, which is a placeholder: the service starts at 0 tasks, so apply works, but the first real image must come from CI (run **Build and deploy**) or you pass an existing ECR tag, e.g. `make up ENV=dev IMAGE_TAG=<git-sha>` (a rebuilt environment starts working immediately; see `docs/evidence/03-iac-destroy-apply.md`).
+A rebuilt environment creates a new SNS subscription: **confirm the email again**.
 
 ### CI/CD setup (once)
 1. After `make shared`, copy its outputs into GitHub repository **variables**: `AWS_PLAN_ROLE_ARN`, `AWS_DEPLOY_ROLE_DEV`, `AWS_DEPLOY_ROLE_PROD`, `TF_STATE_BUCKET`.
