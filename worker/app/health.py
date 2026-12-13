@@ -22,4 +22,4 @@ def is_healthy(path: str, max_age: int = MAX_AGE_SECONDS, now: float | None = No
 
 
 if __name__ == "__main__":
-    sys.exit(0 if is_healthy(os.environ.get("HEALTH_FILE", "/tmp/heartbeat")) else 1)
+    sys.exit(0 if is_healthy(os.environ.get("HEALTH_FILE", "/scratch/heartbeat")) else 1)
