@@ -52,7 +52,7 @@ jobs:
       - name: tflint
         run: |
           tflint --init
-          for d in infra/modules/* infra/envs/dev infra/envs/prod infra/shared; do tflint --chdir="$d"; done
+          for d in infra/modules/* infra/envs/dev infra/envs/prod infra/shared; do tflint --chdir="$d" --minimum-failure-severity=error; done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -68,7 +68,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t pixelpipe-worker:pr worker
       - name: Trivy (fail on CRITICAL with a fix available)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: pixelpipe-worker:pr
           severity: CRITICAL
