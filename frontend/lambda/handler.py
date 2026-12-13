@@ -6,6 +6,7 @@ API routes (all need the demo code in the `x-demo-code` header):
   GET  /api/images       newest processed images with short-lived presigned thumbnail URLs
   GET  /api/status       queue depth, in-flight, DLQ depth and ECS worker counts (live scaling)
   POST /api/burst        server-side copies of a seed image to show scale-out (max 100)
+  POST /api/sample       process a bundled 4000x3000 photo that has GPS + camera EXIF
 The browser uploads straight to S3; this function never handles image bytes.
 """
 
@@ -22,6 +23,7 @@ from datetime import UTC, datetime
 
 import boto3
 from botocore.config import Config
+from botocore.exceptions import ClientError
 
 REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
 UPLOADS = os.environ.get("UPLOADS_BUCKET", "")
@@ -32,6 +34,7 @@ CLUSTER = os.environ.get("CLUSTER_NAME", "")
 SERVICE = os.environ.get("SERVICE_NAME", "")
 CODE_PARAM = os.environ.get("CODE_PARAMETER", "")
 SEED_KEY = os.environ.get("SEED_KEY", "seed/sample.jpg")
+SAMPLE_KEY = os.environ.get("SAMPLE_KEY", "seed/sample-gps.jpg")
 MAX_BYTES = 10 * 1024 * 1024
 BURST_MAX = 100
 TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
@@ -122,34 +125,95 @@ def upload_url(event: dict) -> dict:
                        "maxBytes": MAX_BYTES})
 
 
+def _load_meta(key: str | None) -> dict | None:
+    if not key:
+        return None
+    try:
+        return json.loads(s3.get_object(Bucket=THUMBS, Key=key)["Body"].read())
+    except (ClientError, ValueError):
+        return None
+
+
+def _uploaded_at(folder: str) -> datetime | None:
+    try:  # folder = <YYYYmmddHHMMSS>-<id>, written by upload_url()
+        return datetime.strptime(folder[:14], "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def _presign(bucket: str, key: str) -> str:
+    return s3.generate_presigned_url("get_object", Params={"Bucket": bucket, "Key": key},
+                                     ExpiresIn=900)
+
+
+def _describe(prefix: str, entry: dict, meta: dict | None) -> dict:
+    _, folder, name = prefix.split("/")
+    sizes = entry["sizes"]
+    if meta:
+        variants = [{"size": v["size"], "width": v["width"], "height": v["height"],
+                     "bytes": v["bytes"], "url": _presign(THUMBS, v["key"])}
+                    for v in meta["variants"] if v["key"] in sizes.values()]
+    else:  # processed by an older worker: sizes only, no original details
+        variants = [{"size": int(s), "width": None, "height": None,
+                     "bytes": entry["bytes"].get(s), "url": _presign(THUMBS, k)}
+                    for s, k in sorted(sizes.items(), key=lambda kv: int(kv[0]))]
+    by_size = {v["size"]: v for v in variants}
+    item = {"id": prefix, "name": name, "folder": folder, "variants": variants,
+            "thumb": by_size[400]["url"], "full": by_size[800]["url"],
+            "modified": entry["modified"].isoformat(), "original": None}
+    if meta:
+        uploaded = _uploaded_at(folder)
+        processed_at = datetime.fromisoformat(meta["processed_at"])
+        item.update({
+            "original": {**meta["original"], "url": _presign(UPLOADS, meta["source_key"])},
+            "exif": meta["exif"], "outputFormat": meta["format"],
+            "processingMs": meta["processing_ms"], "worker": meta["worker"][:8],
+            "processedAt": meta["processed_at"],
+            "uploadedAt": uploaded.isoformat() if uploaded else None,
+            "totalSeconds": (max(0, round((processed_at - uploaded).total_seconds()))
+                             if uploaded else None),
+        })
+    return item
+
+
 def images(event: dict) -> dict:
     params = event.get("queryStringParameters") or {}
-    limit = max(1, min(int(params.get("limit", 24) or 24), 48))
+    limit = max(1, min(int(params.get("limit", 12) or 12), 24))
     found: dict[str, dict] = {}
     paginator = s3.get_paginator("list_objects_v2")
     for page_no, page in enumerate(paginator.paginate(Bucket=THUMBS, Prefix="web/")):
         for obj in page.get("Contents", []):
-            parts = obj["Key"].split("/")  # web/<stamp-id>/<stem>/<size>.webp
-            if len(parts) != 4 or not parts[3].endswith(".webp"):
+            parts = obj["Key"].split("/")  # web/<stamp-id>/<stem>/<size>.webp | meta.json
+            if len(parts) != 4:
                 continue
             prefix = "/".join(parts[:3])
-            entry = found.setdefault(prefix, {"sizes": {}, "modified": obj["LastModified"]})
-            entry["sizes"][parts[3][:-5]] = obj["Key"]
+            entry = found.setdefault(prefix, {"sizes": {}, "bytes": {}, "meta": None,
+                                              "modified": obj["LastModified"]})
+            if parts[3] == "meta.json":
+                entry["meta"] = obj["Key"]
+            elif parts[3].endswith(".webp"):
+                entry["sizes"][parts[3][:-5]] = obj["Key"]
+                entry["bytes"][parts[3][:-5]] = obj["Size"]
             entry["modified"] = max(entry["modified"], obj["LastModified"])
         if page_no >= 2:
             break
     ready = [(p, e) for p, e in found.items() if "400" in e["sizes"] and "800" in e["sizes"]]
     ready.sort(key=lambda item: item[1]["modified"], reverse=True)
-    out = []
-    for prefix, entry in ready[:limit]:
-        def sign(key: str) -> str:
-            return s3.generate_presigned_url(
-                "get_object", Params={"Bucket": THUMBS, "Key": key}, ExpiresIn=900)
-        out.append({"id": prefix, "name": prefix.split("/")[2],
-                    "folder": prefix.split("/")[1],
-                    "thumb": sign(entry["sizes"]["400"]), "full": sign(entry["sizes"]["800"]),
-                    "modified": entry["modified"].isoformat()})
-    return _resp(200, {"images": out})
+    top = ready[:limit]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        metas = list(pool.map(lambda pe: _load_meta(pe[1]["meta"]), top))
+    described = [_describe(p, e, m) for (p, e), m in zip(top, metas, strict=True)]
+    return _resp(200, {"images": described})
+
+
+def sample(_event: dict) -> dict:
+    """Copy the bundled photo (it carries GPS + camera EXIF) into the upload prefix."""
+    folder = f"{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}"
+    key = f"web/{folder}/Marina_Bay_4000x3000.jpg"
+    s3.copy_object(Bucket=UPLOADS, Key=key, CopySource={"Bucket": UPLOADS, "Key": SAMPLE_KEY},
+                   TaggingDirective="REPLACE", MetadataDirective="REPLACE",
+                   ContentType="image/jpeg")
+    return _resp(200, {"key": key})
 
 
 def _depth(url: str) -> tuple[int, int]:
@@ -190,7 +254,8 @@ def burst(event: dict) -> dict:
 
 
 ROUTES = {("POST", "/api/upload-url"): upload_url, ("GET", "/api/images"): images,
-          ("GET", "/api/status"): status, ("POST", "/api/burst"): burst}
+          ("GET", "/api/status"): status, ("POST", "/api/burst"): burst,
+          ("POST", "/api/sample"): sample}
 
 
 def handler(event: dict, _context=None) -> dict:

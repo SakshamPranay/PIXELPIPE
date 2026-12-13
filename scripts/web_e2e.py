@@ -23,6 +23,44 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'}  {name}{('  ' + detail) if detail else ''}")
 
 
+def prove_the_work(base: str, hdr: dict, timeout: int) -> None:
+    """Process the bundled 4000x3000 phone-style photo and verify the result from the downloaded bytes."""
+    r = requests.post(base + "/api/sample", headers=hdr, json={}, timeout=30)
+    check("sample photo (GPS + camera EXIF) accepted", r.status_code == 200)
+    if r.status_code != 200:
+        return
+    folder, started, item = r.json()["key"].split("/")[1], time.time(), None
+    while time.time() - started < timeout and not (item and item.get("original")):
+        imgs = requests.get(base + "/api/images?limit=24", headers=hdr, timeout=20).json()["images"]
+        item = next((i for i in imgs if i["folder"] == folder), None)
+        if not (item and item.get("original")):
+            time.sleep(4)
+    check("sample processed, comparison data present", bool(item and item.get("original")),
+          f"{int(time.time() - started)}s")
+    if not (item and item.get("original")):
+        return
+    o, v = item["original"], {x["size"]: x for x in item["variants"]}
+    print(f"      original {o['width']}x{o['height']} {o['bytes'] / 1e6:.2f} MB {o['format']}")
+    for size, x in sorted(v.items()):
+        print(f"      {size:>4} px -> {x['width']}x{x['height']} {x['bytes'] / 1e3:.1f} KB "
+              f"({100 * (1 - x['bytes'] / o['bytes']):.1f}% smaller)")
+    check("original resolution recorded as 4000x3000", (o["width"], o["height"]) == (4000, 3000))
+    check("three outputs, each far smaller than the original",
+          sorted(v) == [150, 400, 800] and all(x["bytes"] < o["bytes"] / 10 for x in v.values()))
+    check("long side of each output equals its size", all(max(x["width"], x["height"]) == k
+                                                          for k, x in v.items()))
+    check("API reports GPS and camera model were present", item["exif"]["gps"] is True
+          and "iPhone" in item["exif"]["camera"])
+    original = requests.get(o["url"], timeout=60).content
+    check("original file really contains EXIF, GPS and camera model",
+          b"Exif" in original[:300] and b"iPhone 15 Pro" in original, f"{len(original)} bytes")
+    out = requests.get(v[800]["url"], timeout=60).content
+    check("800 px output is WebP with NO EXIF and NO camera data",
+          out[:4] == b"RIFF" and b"EXIF" not in out and b"iPhone" not in out)
+    check("downloaded size matches the reported size", len(out) == v[800]["bytes"],
+          f"{len(out)} vs {v[800]['bytes']}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
@@ -72,6 +110,8 @@ def main() -> int:
         t = requests.get(found["thumb"], timeout=30)
         check("thumbnail downloads as WebP", t.status_code == 200 and t.content[:4] == b"RIFF"
               and b"WEBP" in t.content[:16], f"{len(t.content)} bytes")
+
+    prove_the_work(base, hdr, args.timeout)
 
     b = requests.post(base + "/api/burst", headers=hdr, json={"count": 10}, timeout=60)
     check("burst of 10 accepted", b.status_code == 200 and b.json().get("sent") == 10)

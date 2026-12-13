@@ -46,6 +46,12 @@
       <ul id="uploads" class="uploads" aria-live="polite"></ul>
 
       <div class="burst">
+        <div><strong>Try a real phone photo</strong>
+          <span class="hint">A 4000 &times; 3000 photo (2.9 MB) that carries a GPS location and camera model. See what the pipeline removes and how much smaller it gets.</span></div>
+        <button id="sampleBtn" type="button">Process sample photo</button>
+      </div>
+
+      <div class="burst">
         <div><strong>Scaling demo</strong>
           <span class="hint">Sends <output id="burstN">30</output> copies of a sample photo through the pipeline.</span></div>
         <input id="burstRange" type="range" min="10" max="100" step="10" value="30" aria-label="Burst size">
@@ -54,13 +60,13 @@
     </section>
 
     <section class="panel" aria-labelledby="gH">
-      <h2 id="gH">Processed images <small id="gCount"></small></h2>
+      <h2 id="gH">Original vs thumbnails <small id="gCount"></small></h2>
       <div id="gallery" class="gallery" aria-live="polite"></div>
       <p id="empty" class="hint" hidden>No images yet. Upload one above.</p>
     </section>
   </main>
 
-  <dialog id="viewer"><img id="viewerImg" alt=""><button id="viewerClose" type="button">Close</button></dialog>
+  <dialog id="viewer" aria-label="Original versus thumbnails"><div id="cmp"></div><button id="viewerClose" type="button">Close</button></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>

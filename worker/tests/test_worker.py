@@ -102,3 +102,21 @@ def test_sigterm_releases_unprocessed_messages(env):
     attrs = sqs.get_queue_attributes(
         QueueUrl=cfg.queue_url, AttributeNames=["ApproximateNumberOfMessages"])["Attributes"]
     assert int(attrs["ApproximateNumberOfMessages"]) == 3  # handed back at once
+
+
+def test_meta_json_describes_original_and_variants(env):
+    from tests.test_processor import make_jpeg as jpeg_with_gps
+
+    worker, s3, sqs, table, cfg = env
+    put_and_enqueue(s3, sqs, cfg, "web/20260101000000-abcd1234/trip.jpg",
+                    jpeg_with_gps(800, 400, gps=True))
+    assert worker.poll_once() == 1
+    meta = json.loads(s3.get_object(
+        Bucket=THUMBS, Key="web/20260101000000-abcd1234/trip/meta.json")["Body"].read())
+    assert meta["original"]["width"] == 800 and meta["original"]["format"] == "JPEG"
+    assert [v["size"] for v in meta["variants"]] == [150, 400]
+    assert meta["variants"][0]["width"] == 150 and meta["variants"][0]["bytes"] > 0
+    assert meta["exif"]["gps"] is True and meta["exif"]["camera"] == "SecretCameraMaker Model X"
+    assert meta["processing_ms"] >= 0 and meta["format"] == "webp"
+    item = table.scan()["Items"][0]
+    assert item["gps_found"] is True and item["variants"][0]["size"] == 150

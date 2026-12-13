@@ -7,7 +7,22 @@ let pass = 0, fail = 0;
 const ok = (name, cond, extra = "") => { cond ? pass++ : fail++; console.log(`${cond ? "PASS" : "FAIL"}  ${name} ${cond ? "" : extra}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function boot({ code = "letmein", authOk = true } = {}) {
+const IMG = {
+  id: "web/2026-abc/x", name: "x", folder: "2026-abc", modified: new Date().toISOString(),
+  thumb: "https://s3/t400.webp", full: "https://s3/t800.webp",
+  original: { width: 4000, height: 3000, bytes: 2900000, format: "JPEG", url: "https://s3/orig.jpg" },
+  variants: [
+    { size: 150, width: 150, height: 113, bytes: 3000, url: "https://s3/t150.webp" },
+    { size: 400, width: 400, height: 300, bytes: 14000, url: "https://s3/t400.webp" },
+    { size: 800, width: 800, height: 600, bytes: 52000, url: "https://s3/t800.webp" }],
+  exif: { found: true, gps: true, camera: "Apple iPhone 15 Pro", taken: "2026:12:13 18:41:07" },
+  processingMs: 412, worker: "3f2a9c1d", totalSeconds: 6,
+};
+const LEGACY = { id: "web/2026-old/o", name: "o", folder: "2026-old", modified: new Date().toISOString(),
+  thumb: "https://s3/o4.webp", full: "https://s3/o8.webp", original: null,
+  variants: [{ size: 400, width: null, height: null, bytes: 9000, url: "https://s3/o4.webp" }, { size: 800, width: null, height: null, bytes: 30000, url: "https://s3/o8.webp" }] };
+
+async function boot({ code = "letmein", authOk = true, legacy = false } = {}) {
   const dom = new JSDOM(html, { runScripts: "outside-only", url: "https://app.test/", pretendToBeVisual: true });
   const w = dom.window; const calls = []; const uploads = [];
   let uploaded = false;
@@ -19,7 +34,8 @@ async function boot({ code = "letmein", authOk = true } = {}) {
     const json = (status, body) => ({ status, ok: status < 400, json: async () => body });
     if (!authOk) return json(401, { error: "Invalid or missing access code." });
     if (path.startsWith("/api/status")) return json(200, { queue: { waiting: 12, inFlight: 3, failed: 1 }, workers: { running: 4, desired: 6, pending: 2 }, time: new Date().toISOString() });
-    if (path.startsWith("/api/images")) return json(200, { images: uploaded ? [{ id: "web/2026-abc/x", name: "x", folder: "2026-abc", thumb: "https://s3/t.webp", full: "https://s3/f.webp", modified: new Date().toISOString() }] : [] });
+    if (path.startsWith("/api/images")) return json(200, { images: legacy ? [LEGACY] : uploaded ? [IMG] : [] });
+    if (path === "/api/sample") { uploaded = false; return json(200, { key: "web/2026-sample/Marina_Bay_4000x3000.jpg" }); }
     if (path === "/api/upload-url") return json(200, { url: "https://s3.test/post", fields: { key: "web/2026-abc/x.jpg", "Content-Type": "image/jpeg", policy: "p" }, key: "web/2026-abc/x.jpg" });
     if (path === "/api/burst") return json(200, { sent: JSON.parse(opts.body).count, batch: "b" });
     return json(404, {});
@@ -52,9 +68,21 @@ ok("upload row created and queued", /queued|processed/.test(t.doc.getElementById
 ok("file is the LAST form field (S3 requirement)", t.uploads.length === 1 && t.uploads[0].fields.at(-1) === "file" && t.uploads[0].fields.includes("policy"), JSON.stringify(t.uploads));
 await sleep(4500); // gallery poll runs every 4 s after an upload
 ok("gallery shows the processed image", t.doc.querySelectorAll("#gallery figure").length === 1);
-ok("upload row marked processed", /processed in/.test(t.doc.getElementById("uploads").textContent), t.doc.getElementById("uploads").textContent);
+const rowText = t.doc.getElementById("uploads").textContent;
+ok("upload row shows original -> thumbnail sizes", /done in/.test(rowText) && rowText.includes("4000 \u00d7 3000 2.77 MB") && rowText.includes("400 \u00d7 300 13.7 KB") && /99\.5% smaller/.test(rowText), rowText);
+const capText = t.doc.querySelector("#gallery figcaption").textContent;
+ok("gallery card shows original vs thumbnail resolution and size", capText.includes("4000 \u00d7 3000 \u00b7 2.77 MB") && capText.includes("\u2192 400 \u00d7 300 \u00b7 13.7 KB") && capText.includes("-99.5%"), capText);
 t.doc.querySelector("#gallery figure").dispatchEvent(new t.w.Event("click"));
-ok("clicking a thumbnail opens the large view", t.doc.getElementById("viewer").open === true && t.doc.getElementById("viewerImg").src.includes("f.webp"));
+const cmp = t.doc.getElementById("cmp");
+ok("click opens the before/after comparison dialog", t.doc.getElementById("viewer").open === true && /BEFORE/.test(cmp.textContent) && /AFTER/.test(cmp.textContent));
+ok("comparison shows original resolution, megapixels and size", cmp.textContent.includes("4000 \u00d7 3000 (12.0 MP)") && cmp.textContent.includes("2.77 MB"));
+ok("comparison lists all three outputs at true pixel size", cmp.querySelectorAll(".true img").length === 3 && cmp.querySelector(".true img").getAttribute("width") === "150" && cmp.textContent.includes("800 px: 800 \u00d7 600"));
+ok("comparison shows original image and the 800 px image", cmp.querySelectorAll(".ba img").length === 2 && cmp.querySelector(".ba img").src.includes("orig.jpg"));
+ok("privacy line names the removed GPS, camera and time", /removed from every output: GPS location, camera model \(Apple iPhone 15 Pro\), capture time/.test(cmp.textContent), cmp.textContent);
+ok("shows worker timing and total savings", /resized in 412 ms by worker 3f2a9c1d; 6 s from upload/.test(cmp.textContent) && /for all 3 sizes vs 2.77 MB original/.test(cmp.textContent));
+ok("size bars rendered for original and each output", cmp.querySelectorAll(".barrow").length === 4);
+t.doc.getElementById("sampleBtn").dispatchEvent(new t.w.Event("click")); await sleep(150);
+ok("sample photo button calls the API and adds a row", t.calls.some((c) => c.path === "/api/sample") && /Marina_Bay_4000x3000/.test(t.doc.getElementById("uploads").textContent));
 
 // 3. client-side validation
 for (const [name, type, size] of [["doc.pdf", "application/pdf", 10], ["huge.png", "image/png", 11 * 1024 * 1024]]) {
@@ -70,6 +98,11 @@ t.doc.getElementById("burstRange").value = "50"; t.doc.getElementById("burstRang
 ok("burst slider updates the label", t.doc.getElementById("burstN").textContent === "50");
 t.doc.getElementById("burstBtn").dispatchEvent(new t.w.Event("click")); await sleep(150);
 ok("burst sends the chosen count and confirms", t.calls.some((c) => c.path === "/api/burst" && JSON.parse(c.body).count === 50) && /Sent 50/.test(t.doc.getElementById("toast").textContent), t.doc.getElementById("toast").textContent);
+
+// 4b. an image from an older worker (no original details) still opens
+const old = await boot({ legacy: true }); await sleep(150);
+old.doc.querySelector("#gallery figure").dispatchEvent(new old.w.Event("click"));
+ok("older image without details shows a clear note instead of breaking", /earlier worker version/.test(old.doc.getElementById("cmp").textContent));
 
 // 5. wrong code -> locked
 const bad = await boot({ code: "wrong", authOk: false }); await sleep(150);
