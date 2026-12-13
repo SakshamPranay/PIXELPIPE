@@ -1,0 +1,4 @@
+-r requirements.txt
+pytest>=8,<10
+moto[s3,sqs,dynamodb]>=5.0,<6
+ruff>=0.6
