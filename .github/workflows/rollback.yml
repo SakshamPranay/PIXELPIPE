@@ -1,0 +1,37 @@
+name: Manual rollback / redeploy
+
+# Re-run with a previous image to demonstrate a manual rollback.
+# image_ref example: <account>.dkr.ecr.ap-southeast-1.amazonaws.com/pixelpipe-worker@sha256:...
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options: [dev, prod]
+        default: dev
+      image_ref:
+        description: Known-good image reference (repo@sha256:... or repo:<git-sha>)
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install boto3 Pillow
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ inputs.environment == 'prod' && vars.AWS_DEPLOY_ROLE_PROD || vars.AWS_DEPLOY_ROLE_DEV }}
+          aws-region: ap-southeast-1
+      - run: scripts/deploy_ecs.sh "${{ inputs.environment }}" "${{ inputs.image_ref }}"
+      - run: python scripts/smoke.py --env "${{ inputs.environment }}" --timeout 600
