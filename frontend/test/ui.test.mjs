@@ -104,7 +104,7 @@ ok("sample photo button calls the API and adds a row", t.calls.some((c) => c.pat
 
 t.doc.getElementById("heroSample").dispatchEvent(new t.w.Event("click")); await sleep(120);
 t.doc.getElementById("heroBurst").dispatchEvent(new t.w.Event("click")); await sleep(120);
-ok("hero buttons start a sample and a 50-image burst", t.calls.filter((c) => c.path === "/api/sample").length >= 1 && t.calls.some((c) => c.path === "/api/burst" && JSON.parse(c.body).count === 50));
+ok("hero buttons start a sample and a 500-image burst", t.calls.filter((c) => c.path === "/api/sample").length >= 1 && t.calls.some((c) => c.path === "/api/burst" && JSON.parse(c.body).count === 500));
 
 // 3. client-side validation
 for (const [name, type, size] of [["doc.pdf", "application/pdf", 10], ["huge.png", "image/png", 11 * 1024 * 1024]]) {

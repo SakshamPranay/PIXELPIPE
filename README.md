@@ -16,7 +16,7 @@ a draggable before/after slider, the original's resolution and file size next to
 true pixel size, the saving, the GPS/camera/capture-time metadata that was removed, and the journey of the image
 (queue wait, resize time, total). "Process sample photo" runs a
 4000 x 3000 photo (2.9 MB, with GPS and an iPhone camera model) through the pipeline. It also shows live queue and
-worker counts and a 10-100 image burst to see ECS scale out. It is served by API Gateway + Lambda over
+worker counts and a 50-1000 image burst to see ECS scale out. It is served by API Gateway + Lambda over
 HTTPS and every API call needs an access code.
 
 ```bash

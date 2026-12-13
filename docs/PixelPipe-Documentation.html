@@ -734,6 +734,13 @@ test.</li>
 <li><strong>Why Spot?</strong> Up to about 70% cheaper. An interrupted
 task gets SIGTERM, finishes its image and hands back the rest; anything
 unfinished reappears on the queue.</li>
+<li><strong>A small burst may never scale.</strong> One worker clears
+roughly 100 to 150 small images a minute, which is faster than the alarm
+can react. We observed this: a 162-message burst was drained by a single
+worker in under 90 seconds, and the alarm only raised the count to 3
+after the queue was already empty, so the count dropped straight back.
+Scaling pays off when the backlog outlasts the reaction time, which is
+why the demo burst defaults to 500 images (up to 1000).</li>
 <li><strong>Trade-off, stated honestly:</strong> the reaction takes 1 to
 3 minutes because SQS metrics are per minute and alarms need an
 evaluation period. Scale-from-zero adds container start-up time. Dev can
@@ -891,7 +898,7 @@ webhook token). Nothing hard-coded</td>
 <tr>
 <td><strong>Web front end</strong></td>
 <td>Access code required for every API call (constant-time compare); API
-throttling (10 requests per second, burst 20); burst capped at 100;
+throttling (10 requests per second, burst 20); burst capped at 1000;
 strict Content-Security-Policy, HSTS, nosniff; only three static files
 can be served; uploads limited to image types and 10 MB by the signed
 policy</td>
@@ -1135,7 +1142,7 @@ Results) with animated flow and live numbers, and a
 <li>a <strong>guided demo</strong>, drag-and-drop
 <strong>upload</strong>, a <strong>sample photo</strong> button (a real
 4000 x 3000 photo with GPS and iPhone camera data) and a
-<strong>burst</strong> button (10 to 100 images) that makes the workers
+<strong>burst</strong> button (50 to 1000 images) that makes the workers
 scale;</li>
 <li><strong>original versus thumbnails</strong> for every image: a
 draggable before/after slider, resolution and file size, the three
@@ -1189,7 +1196,7 @@ links</td>
 </tr>
 <tr>
 <td><code>POST /api/burst</code></td>
-<td>Copies a bundled photo 1 to 100 times to demonstrate scaling</td>
+<td>Copies a bundled photo 1 to 1000 times to demonstrate scaling</td>
 </tr>
 </tbody>
 </table>

@@ -44,7 +44,7 @@ Close with: "Everything you saw is reproducible from one repo, and destroyed wit
 | Question | Answer |
 |---|---|
 | How does the browser upload without AWS credentials? | The API Lambda signs a presigned POST for one exact key. The policy restricts content type and size (1 B to 10 MB) and expires in 5 minutes. S3 itself rejects anything else (we test a tampered content type: 403). |
-| How is the public API protected? | Access code (SSM SecureString, constant-time compare) on every API call, API Gateway throttling (10 req/s, burst 20), burst capped at 100 copies, strict CSP and HSTS, a whitelist of three static files. Nothing is anonymous-write. |
+| How is the public API protected? | Access code (SSM SecureString, constant-time compare) on every API call, API Gateway throttling (10 req/s, burst 20), burst capped at 1000 copies, strict CSP and HSTS, a whitelist of three static files. Nothing is anonymous-write. |
 | Why not CloudFront + S3? | A new AWS account must be verified by Support before CloudFront resources can be created. We served the page from the Lambda instead (ADR 0006); the production variant is a drop-in swap. |
 | Why does the Lambda not proxy the image bytes? | API Gateway/Lambda payloads are limited to 6-10 MB and cost per request; direct-to-S3 uploads scale with S3 and keep the Lambda tiny. |
 

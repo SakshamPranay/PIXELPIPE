@@ -203,6 +203,7 @@ These are the dev values; prod uses 2, 4, 7 and 10 and keeps at least one worker
 - **Why include in-flight messages when scaling in?** Messages being processed are not "visible". Scaling in on "visible = 0" alone would stop workers that are busy.
 - **Why exact capacity?** The task count becomes a deterministic function of the backlog, which is easy to explain and test.
 - **Why Spot?** Up to about 70% cheaper. An interrupted task gets SIGTERM, finishes its image and hands back the rest; anything unfinished reappears on the queue.
+- **A small burst may never scale.** One worker clears roughly 100 to 150 small images a minute, which is faster than the alarm can react. We observed this: a 162-message burst was drained by a single worker in under 90 seconds, and the alarm only raised the count to 3 after the queue was already empty, so the count dropped straight back. Scaling pays off when the backlog outlasts the reaction time, which is why the demo burst defaults to 500 images (up to 1000).
 - **Trade-off, stated honestly:** the reaction takes 1 to 3 minutes because SQS metrics are per minute and alarms need an evaluation period. Scale-from-zero adds container start-up time. Dev can keep one warm worker (`min_tasks = 1`) for instant results.
 
 ## 6.3 Measured behaviour (1000-image burst, live system)
@@ -253,7 +254,7 @@ A deployment of a deliberately broken image (`BROKEN=true` makes the container e
 | **Network** | Workers run in private subnets with no public IP. The security group has no inbound rules and allows outbound 443 only to the VPC endpoints and the S3 and DynamoDB prefix lists. No NAT gateway |
 | **Data privacy** | All metadata (GPS, camera, capture time) is removed from every output; the web page shows exactly what was found and removed |
 | **Secrets and config** | SSM Parameter Store SecureString (web access code, thumbnail sizes, webhook token). Nothing hard-coded |
-| **Web front end** | Access code required for every API call (constant-time compare); API throttling (10 requests per second, burst 20); burst capped at 100; strict Content-Security-Policy, HSTS, nosniff; only three static files can be served; uploads limited to image types and 10 MB by the signed policy |
+| **Web front end** | Access code required for every API call (constant-time compare); API throttling (10 requests per second, burst 20); burst capped at 1000; strict Content-Security-Policy, HSTS, nosniff; only three static files can be served; uploads limited to image types and 10 MB by the signed policy |
 | **Supply chain** | Trivy fails the build on CRITICAL vulnerabilities with a fix (it caught a real Pillow CVE during this project); ECR scan on push and immutable tags; Dependabot; Checkov on all Terraform |
 | **Container** | Non-root user, read-only root filesystem, slim base image |
 
@@ -339,7 +340,7 @@ The page was designed to make the use case visible:
 
 - a **hero** with lifetime totals read from DynamoDB (images processed, data in versus out, storage saved, GPS locations removed, average time);
 - a **live pipeline diagram** (Upload, SQS, ECS workers, Results) with animated flow and live numbers, and a **chart** of queue depth and running workers over the last 3 minutes;
-- a **guided demo**, drag-and-drop **upload**, a **sample photo** button (a real 4000 x 3000 photo with GPS and iPhone camera data) and a **burst** button (10 to 100 images) that makes the workers scale;
+- a **guided demo**, drag-and-drop **upload**, a **sample photo** button (a real 4000 x 3000 photo with GPS and iPhone camera data) and a **burst** button (50 to 1000 images) that makes the workers scale;
 - **original versus thumbnails** for every image: a draggable before/after slider, resolution and file size, the three outputs at true pixel size, size bars, the metadata removed, and the journey of the image (uploaded, queue wait, resize time, stored);
 - dark and light themes, mobile layout, and a "How it works" section with the architecture diagram.
 
@@ -355,7 +356,7 @@ The page is plain HTML, CSS and JavaScript (no build step), served by the same L
 | `GET /api/status` | Queue depth, in flight, DLQ, ECS running, desired and pending |
 | `GET /api/summary` | Lifetime totals from DynamoDB |
 | `POST /api/sample` | Copies the bundled GPS photo into the upload prefix |
-| `POST /api/burst` | Copies a bundled photo 1 to 100 times to demonstrate scaling |
+| `POST /api/burst` | Copies a bundled photo 1 to 1000 times to demonstrate scaling |
 
 A design note: the first plan was a private S3 bucket behind CloudFront. A new AWS account must be verified before CloudFront resources can be created, so the page is served from the Lambda instead (recorded in ADR 0006). The CloudFront variant remains a drop-in replacement.
 
