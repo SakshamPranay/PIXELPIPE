@@ -26,8 +26,9 @@ def main() -> int:
     s3 = n["session"].client("s3")
     table = n["session"].resource("dynamodb").Table(n["table"])
     key = f"smoke/{uuid.uuid4().hex}.jpg"
-    s3.put_object(Bucket=n["uploads"], Key=key, Body=sample_jpeg(1600, 1200))
-    etag = s3.head_object(Bucket=n["uploads"], Key=key)["ETag"].strip('"')
+    # ETag comes from the PUT response: the deploy role may not HeadObject (least privilege)
+    put = s3.put_object(Bucket=n["uploads"], Key=key, Body=sample_jpeg(1600, 1200))
+    etag = put["ETag"].strip('"')
     item_id = f"{n['uploads']}/{key}#{etag}"
     print(f"uploaded s3://{n['uploads']}/{key}; waiting up to {args.timeout}s ...")
 
