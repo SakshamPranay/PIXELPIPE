@@ -113,7 +113,7 @@ ax.text(44, 7.6, "image pull via ECR endpoints", fontsize=8, color=C["ecs"])
 ax.text(4, 5.2, "CI/CD: lint + tests + Trivy -> push (tag = git SHA) -> rolling deploy + circuit-breaker rollback + smoke-test gate",
         fontsize=8.3, color="#222")
 
-box(4, 22, 36, 14, "AWS KMS customer-managed key\nencrypts S3, SQS, DynamoDB,\nSNS and CloudWatch Logs\nIAM: separate task / execution roles,\nexact ARNs, no wildcards", C["sec"], size=8, fill="#e9ecef", tcolor="#222")
+box(4, 22, 36, 14, "AWS KMS customer-managed key\nencrypts S3, SQS, DynamoDB,\nSNS and CloudWatch Logs\nIAM: separate task / execution roles,\nexact ARNs (few unavoidable exceptions)", C["sec"], size=8, fill="#e9ecef", tcolor="#222")
 ax.text(4, 38.2, "Security", fontsize=9.5, fontweight="bold", color=C["sec"])
 
 plt.savefig("docs/architecture.png", dpi=170, bbox_inches="tight", facecolor="white")

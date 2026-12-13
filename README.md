@@ -27,6 +27,13 @@ Enabled per environment with `enable_frontend` (on in dev, off in prod). Browser
 a short-lived presigned POST (images only, max 10 MB); the Lambda never handles image bytes. Design and the
 CloudFront trade-off: [ADR 0006](docs/adr/0006-web-ui-served-by-lambda.md).
 
+## Complete documentation
+A full written explanation of what happens, how it happens and why, with workflow diagrams (end-to-end sequence, worker
+logic, scaling loop, failure handling, CI/CD, security) and a mapping to the evaluation criteria:
+[docs/PROJECT-DOCUMENTATION.md](docs/PROJECT-DOCUMENTATION.md). A Word version
+([PixelPipe-Documentation.docx](docs/PixelPipe-Documentation.docx)) and a self-contained, printable HTML version
+([PixelPipe-Documentation.html](docs/PixelPipe-Documentation.html)) are generated from it.
+
 ## What is in the box
 | | |
 |---|---|
