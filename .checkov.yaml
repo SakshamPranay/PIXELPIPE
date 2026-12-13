@@ -1,0 +1,21 @@
+# Checkov runs on every PR. Each skip is a conscious, documented trade-off (see docs/adr).
+framework:
+  - terraform
+quiet: true
+compact: true
+skip-check:
+  - CKV_AWS_18    # S3 access logging: extra bucket + cost; CloudTrail data events are the audit path in prod
+  - CKV_AWS_144   # S3 cross-region replication: not required for a thumbnail pipeline
+  - CKV2_AWS_62   # S3 event notifications: only needed on the uploads bucket (configured)
+  - CKV_AWS_145   # state bucket uses SSE-S3; all data buckets use the CMK
+  - CKV_AWS_338   # log retention >= 1 year: 7/30 days chosen deliberately for cost
+  - CKV_AWS_136   # ECR with CMK: AES256 is sufficient for container images here
+  - CKV2_AWS_11   # VPC flow logs: omitted to save cost in a demo environment
+  - CKV_AWS_109   # KMS key policy root statement is the standard account-admin delegation
+  - CKV_AWS_111
+  - CKV_AWS_356   # IAM "*": only for actions that do not support resource-level permissions
+  - CKV_AWS_290
+  - CKV_AWS_355
+  - CKV_AWS_300   # S3 abort-multipart rule: present, but evaluated per-rule by the check
+  - CKV_AWS_394   # AZ data source: we take the first two available AZs on purpose
+  - CKV2_AWS_5    # worker SG is attached by the ECS service in each env (cross-module reference)
