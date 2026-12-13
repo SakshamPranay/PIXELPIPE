@@ -1,0 +1,180 @@
+"""PixelPipe web API (API Gateway HTTP API -> Lambda).
+
+Routes (all need the demo code in the `x-demo-code` header):
+  POST /api/upload-url   presigned POST for the uploads bucket (image types, max 10 MB, 5 min)
+  GET  /api/images       newest processed images with short-lived presigned thumbnail URLs
+  GET  /api/status       queue depth, in-flight, DLQ depth and ECS worker counts (live scaling)
+  POST /api/burst        server-side copies of a seed image to show scale-out (max 100)
+The browser uploads straight to S3; this function never handles image bytes.
+"""
+
+from __future__ import annotations
+
+import base64
+import hmac
+import json
+import os
+import re
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+
+import boto3
+from botocore.config import Config
+
+REGION = os.environ.get("AWS_REGION", "ap-southeast-1")
+UPLOADS = os.environ.get("UPLOADS_BUCKET", "")
+THUMBS = os.environ.get("THUMBS_BUCKET", "")
+QUEUE_URL = os.environ.get("QUEUE_URL", "")
+DLQ_URL = os.environ.get("DLQ_URL", "")
+CLUSTER = os.environ.get("CLUSTER_NAME", "")
+SERVICE = os.environ.get("SERVICE_NAME", "")
+CODE_PARAM = os.environ.get("CODE_PARAMETER", "")
+SEED_KEY = os.environ.get("SEED_KEY", "seed/sample.jpg")
+MAX_BYTES = 10 * 1024 * 1024
+BURST_MAX = 100
+TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp"}
+
+s3 = boto3.client("s3", region_name=REGION, config=Config(signature_version="s3v4"))
+sqs = boto3.client("sqs", region_name=REGION)
+ecs = boto3.client("ecs", region_name=REGION)
+ssm = boto3.client("ssm", region_name=REGION)
+_code_cache: dict[str, str] = {}
+
+
+def _code() -> str:
+    if "v" not in _code_cache:
+        param = ssm.get_parameter(Name=CODE_PARAM, WithDecryption=True)
+        _code_cache["v"] = param["Parameter"]["Value"]
+    return _code_cache["v"]
+
+
+def _resp(status: int, body: dict) -> dict:
+    return {"statusCode": status,
+            "headers": {"content-type": "application/json", "cache-control": "no-store"},
+            "body": json.dumps(body)}
+
+
+def _body(event: dict) -> dict:
+    raw = event.get("body") or "{}"
+    if event.get("isBase64Encoded"):
+        raw = base64.b64decode(raw).decode()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def safe_name(filename: str) -> str | None:
+    """Keep [A-Za-z0-9._-], require an image extension; returns None if not acceptable."""
+    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(str(filename)))[-80:].lstrip(".")
+    ext = base.rsplit(".", 1)[-1].lower() if "." in base else ""
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    if ext not in TYPES or not stem:
+        return None
+    return f"{stem}.{ext}"
+
+
+def upload_url(event: dict) -> dict:
+    data = _body(event)
+    name = safe_name(data.get("filename", ""))
+    if not name:
+        return _resp(400, {"error": "Only .jpg, .jpeg, .png or .webp files are accepted."})
+    ctype = TYPES[name.rsplit(".", 1)[1].lower()]
+    if data.get("contentType") and data["contentType"] != ctype:
+        return _resp(400, {"error": "Content type does not match the file extension."})
+    if int(data.get("size") or 0) > MAX_BYTES:
+        return _resp(400, {"error": "Maximum file size is 10 MB."})
+    key = f"web/{datetime.now(UTC):%Y%m%d%H%M%S}-{uuid.uuid4().hex[:8]}/{name}"
+    post = s3.generate_presigned_post(
+        UPLOADS, key, Fields={"Content-Type": ctype},
+        Conditions=[["content-length-range", 1, MAX_BYTES], {"Content-Type": ctype}],
+        ExpiresIn=300)
+    return _resp(200, {"url": post["url"], "fields": post["fields"], "key": key,
+                       "maxBytes": MAX_BYTES})
+
+
+def images(event: dict) -> dict:
+    params = event.get("queryStringParameters") or {}
+    limit = max(1, min(int(params.get("limit", 24) or 24), 48))
+    found: dict[str, dict] = {}
+    paginator = s3.get_paginator("list_objects_v2")
+    for page_no, page in enumerate(paginator.paginate(Bucket=THUMBS, Prefix="web/")):
+        for obj in page.get("Contents", []):
+            parts = obj["Key"].split("/")  # web/<stamp-id>/<stem>/<size>.webp
+            if len(parts) != 4 or not parts[3].endswith(".webp"):
+                continue
+            prefix = "/".join(parts[:3])
+            entry = found.setdefault(prefix, {"sizes": {}, "modified": obj["LastModified"]})
+            entry["sizes"][parts[3][:-5]] = obj["Key"]
+            entry["modified"] = max(entry["modified"], obj["LastModified"])
+        if page_no >= 2:
+            break
+    ready = [(p, e) for p, e in found.items() if "400" in e["sizes"] and "800" in e["sizes"]]
+    ready.sort(key=lambda item: item[1]["modified"], reverse=True)
+    out = []
+    for prefix, entry in ready[:limit]:
+        def sign(key: str) -> str:
+            return s3.generate_presigned_url(
+                "get_object", Params={"Bucket": THUMBS, "Key": key}, ExpiresIn=900)
+        out.append({"id": prefix, "name": prefix.split("/")[2],
+                    "folder": prefix.split("/")[1],
+                    "thumb": sign(entry["sizes"]["400"]), "full": sign(entry["sizes"]["800"]),
+                    "modified": entry["modified"].isoformat()})
+    return _resp(200, {"images": out})
+
+
+def _depth(url: str) -> tuple[int, int]:
+    attrs = sqs.get_queue_attributes(
+        QueueUrl=url, AttributeNames=["ApproximateNumberOfMessages",
+                                      "ApproximateNumberOfMessagesNotVisible"])["Attributes"]
+    visible = int(attrs["ApproximateNumberOfMessages"])
+    return visible, int(attrs["ApproximateNumberOfMessagesNotVisible"])
+
+
+def status(_event: dict) -> dict:
+    visible, in_flight = _depth(QUEUE_URL)
+    dlq_visible, _ = _depth(DLQ_URL)
+    svc = ecs.describe_services(cluster=CLUSTER, services=[SERVICE])["services"][0]
+    return _resp(200, {"queue": {"waiting": visible, "inFlight": in_flight, "failed": dlq_visible},
+                       "workers": {"running": svc["runningCount"], "desired": svc["desiredCount"],
+                                   "pending": svc["pendingCount"]},
+                       "time": datetime.now(UTC).isoformat()})
+
+
+def burst(event: dict) -> dict:
+    try:
+        count = int(_body(event).get("count", 25))
+    except (TypeError, ValueError):
+        return _resp(400, {"error": "count must be a number"})
+    if not 1 <= count <= BURST_MAX:
+        return _resp(400, {"error": f"count must be between 1 and {BURST_MAX}"})
+    batch = datetime.now(UTC).strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
+
+    def copy(i: int) -> None:
+        s3.copy_object(Bucket=UPLOADS, Key=f"burst/{batch}/img-{i:03d}.jpg",
+                       CopySource={"Bucket": UPLOADS, "Key": SEED_KEY})
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        list(pool.map(copy, range(count)))
+    return _resp(200, {"sent": count, "batch": batch})
+
+
+ROUTES = {("POST", "/api/upload-url"): upload_url, ("GET", "/api/images"): images,
+          ("GET", "/api/status"): status, ("POST", "/api/burst"): burst}
+
+
+def handler(event: dict, _context=None) -> dict:
+    http = event.get("requestContext", {}).get("http", {})
+    route = ROUTES.get((http.get("method", ""), event.get("rawPath", "")))
+    if route is None:
+        return _resp(404, {"error": "not found"})
+    provided = (event.get("headers") or {}).get("x-demo-code", "")
+    if not hmac.compare_digest(provided.encode(), _code().encode()):
+        return _resp(401, {"error": "Invalid or missing access code."})
+    try:
+        return route(event)
+    except Exception as exc:  # noqa: BLE001 - never leak internals to the browser
+        print(json.dumps({"level": "ERROR", "error": str(exc), "type": type(exc).__name__}))
+        return _resp(500, {"error": "Something went wrong. Please try again."})

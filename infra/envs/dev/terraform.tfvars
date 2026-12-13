@@ -7,6 +7,7 @@ max_tasks           = 10
 log_retention_days  = 7
 uploads_expiry_days = 30
 force_destroy       = true # lets `terraform destroy` empty the buckets
+enable_frontend     = true # web UI: CloudFront + API Gateway + Lambda
 scaling_steps = [
   { threshold = 1, tasks = 1 },
   { threshold = 50, tasks = 3 },

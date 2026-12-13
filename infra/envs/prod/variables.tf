@@ -63,6 +63,12 @@ variable "thumbnail_sizes" {
   default = "150,400,800"
 }
 
+variable "enable_frontend" {
+  description = "Deploy the web front end (CloudFront + API Gateway + Lambda)"
+  type        = bool
+  default     = false
+}
+
 variable "image_tag" {
   type    = string
   default = "bootstrap"
