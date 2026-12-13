@@ -97,6 +97,8 @@ jobs:
       - name: plan (read-only role, no state lock)
         id: plan
         working-directory: infra/envs/dev
+        env:
+          TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }} # kept out of the public repo
         run: |
           terraform init -input=false \
             -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}" \
