@@ -15,6 +15,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from botocore.exceptions import BotoCoreError, ClientError
 from common import names, sample_jpeg
 
 
@@ -54,8 +55,13 @@ def main() -> None:
     t0 = time.time()
     drained_at = None
     while time.time() - t0 < args.max_minutes * 60:
-        attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["All"])["Attributes"]
-        svc = ecs.describe_services(cluster=n["cluster"], services=[n["service"]])["services"][0]
+        try:
+            attrs = sqs.get_queue_attributes(QueueUrl=queue_url, AttributeNames=["All"])["Attributes"]
+            svc = ecs.describe_services(cluster=n["cluster"], services=[n["service"]])["services"][0]
+        except (BotoCoreError, ClientError) as exc:  # transient network/TLS blips must not end a long run
+            print(f"sample failed ({type(exc).__name__}); retrying")
+            time.sleep(15)
+            continue
         row = {
             "elapsed_s": int(time.time() - t0),
             "visible": int(attrs["ApproximateNumberOfMessages"]),
@@ -95,7 +101,7 @@ def main() -> None:
              label="Running tasks")
     ax2.set_ylabel("ECS tasks")
     lines = ax1.get_lines() + ax2.get_lines()
-    ax1.legend(lines, [line.get_label() for line in lines], loc="upper right")
+    ax1.legend(lines, [line.get_label() for line in lines], loc="upper center", bbox_to_anchor=(0.5, -0.14), ncol=4)
     drain = f"drained after {drained_at / 60:.1f} min" if drained_at is not None else "not drained"
     plt.title(f"PixelPipe scaling: {args.count} images, {args.env} ({drain})")
     fig.tight_layout()
