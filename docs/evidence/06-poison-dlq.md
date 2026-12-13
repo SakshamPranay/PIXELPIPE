@@ -18,4 +18,15 @@ pixelpipe-dev-jobs-dlq (visible, in-flight): 1	0
 pixelpipe-dev-dlq-not-empty	ALARM	Threshold Crossed: 1 datapoint [1.0 (13/12/26 12:40:00)] was greater than the threshold (0.0).
 ```
 
-Note: no SNS email subscription was configured for this run, so no email was sent; the alarm state above is the evidence. Redrive steps: docs/runbook.md.
+## Second run, with the SNS email subscription confirmed (13:23-13:38 UTC)
+DLQ purged and alarm reset to OK, then a new corrupt `.jpg` uploaded at 13:23:40.
+
+| Time (UTC) | Event |
+|---|---|
+| 13:26:45, 13:29:45, 13:32:45 | Worker logs `InvalidImageError`, 3 attempts 3 minutes apart (visibility timeout 180 s) |
+| about 13:35:45 | Message moved to the DLQ (maxReceiveCount = 3) |
+| 13:38:06 | Alarm `pixelpipe-dev-dlq-not-empty` OK -> ALARM ("1 datapoint [1.0] was greater than the threshold (0.0)") |
+| 13:38:06 | CloudWatch alarm history: "Successfully executed action arn:aws:sns:ap-southeast-1:...:pixelpipe-dev-alerts" |
+
+Screenshot the alarm email from the inbox and save it here as `06-dlq-alarm-email.png`.
+Redrive steps: `docs/runbook.md`.
