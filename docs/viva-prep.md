@@ -11,7 +11,7 @@
 ## 10-minute run of show
 | Min | What you do | Rubric row | What to say |
 |---|---|---|---|
-| 0-1 | Open the web UI (`make web-url`), unlock it, upload one photo and show it appear in the gallery | 2 | Browser uploads straight to S3 with a presigned POST; the page shows the live queue and workers. |
+| 0-1 | Open the web UI (`make web-url`), unlock it, click **Process sample photo**, then click the finished image | 2 | The before/after view proves the work: 4000x3000 at 2.9 MB in, three WebP sizes of 2-30 KB out, GPS and camera model removed, processed in under a second. Uploads go straight to S3 with a presigned POST. |
 | 1-2 | Show `docs/architecture.png`, walk arrows 1 to 6 | 1 | Name the Well-Architected pillar each choice serves (`docs/well-architected.md`). Uploads never wait for processing. |
 | 1-2 | Terraform module tree, `dev` vs `prod` tfvars | 3 | One set of modules, two environments. Destroyed and rebuilt 70 resources in 2m29s and 1m44s, zero console clicks. |
 | 2-5 | `make load ENV=dev COUNT=1000`; dashboard | 2, 6 | Queue climbs, workers go 0 to 10, queue drains, workers return to 0. Open a thumbnail and the DynamoDB item. Expect 1-3 min reaction: SQS metrics are 1-minute. |
